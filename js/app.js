@@ -1,8 +1,9 @@
-import { store } from './data.js?v=2026121002';
-import { loadWeather, WMO } from './weather.js?v=2026121002';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121002';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121002';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121002';
+import { store } from './data.js?v=2026121003';
+import { loadWeather, WMO } from './weather.js?v=2026121003';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121003';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121003';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121003';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121003';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -401,7 +402,7 @@ function openSheet(p, blockId, r = null) {
     const L = window.L, b0 = S.blocks.find(b => b.id === bid);
     const center = b0?.polygon?.length ? polyCenter(b0.polygon) : S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8];
     const sm = L.map($('#spotmap', dlg)).setView(spot || center, 18);
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19 }).addTo(sm);
+    addBase(L, sm, S.settings, toast);
     S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .1, interactive: false }).addTo(sm));
     let mk = null;
     const setSpot = ll => {
@@ -453,12 +454,12 @@ let map, layers = [], drawing = null;
 function renderBlocks() {
   main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:14px"><h2>Blocks</h2><span class="spacer"></span>
     ${canEdit() ? '<button class="btn" id="sett">Vineyard settings</button><button class="btn primary" id="newb">Draw a new block</button>' : ''}</div>
-    <div class="grid2"><div><div id="dh"></div><div id="map"></div><p class="muted small">Satellite imagery: Esri World Imagery. Acreage is measured from each block's outline; redraw an outline to correct it.</p></div>
+    <div class="grid2"><div><div id="dh"></div><div id="map"></div><p class="muted small">Switch to sharper imagery with the layers button at the top right of the map (add keys in Vineyard settings). Acreage is measured from each block's outline; redraw an outline to correct it.</p></div>
     <div class="blockcards" id="bl"></div></div>`;
   const L = window.L;
   const center = S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8];
   map = L.map('map', { zoomControl: true }).setView(center, S.settings?.lat != null ? 18 : 9);
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery © Esri' }).addTo(map);
+  addBase(L, map, S.settings, toast);
   layers = [];
   const all = [];
   S.blocks.forEach((b, i) => {
@@ -467,7 +468,7 @@ function renderBlocks() {
     p.bindTooltip(b.name, { permanent: true, direction: 'center', className: '' }); p.on('click', () => !drawing && openBlock(b));
     layers.push(p); all.push(...b.polygon);
   });
-  if (all.length) map.fitBounds(all, { padding: [30, 30], maxZoom: 19 });
+  if (all.length) map.fitBounds(all, { padding: [30, 30], maxZoom: 20 });
   $('#bl').innerHTML = S.blocks.length ? S.blocks.map((b, i) => `<button class="rec" data-id="${esc(b.id)}"><span class="swatch" style="background:${esc(blockColor(b, i))};margin-top:5px"></span><span style="flex:1">
     <div class="t">${esc(b.name)}</div><div class="m">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'no outline', b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year)), b.stage_override ? 'Observed: ' + STAGE_NAME[b.stage_override] : ''].filter(Boolean).join(' · '))}</div>
     ${b.notes ? `<div class="snip">${esc(b.notes)}</div>` : ''}</span></button>`).join('') : '<div class="card muted">No blocks yet. Use “Draw a new block” and click the corners of a block on the map.</div>';
@@ -485,7 +486,6 @@ const SIGHTINGS = [
 ];
 const SEVERITY = [['Light', 15, 'A few leaves or clusters'], ['Moderate', 45, 'Easy to find on many vines'], ['Heavy', 85, 'On most vines here']];
 const REPORT = 'Field report: ';
-const sat = L => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery © Esri' });
 const homeView = () => { const all = S.blocks.flatMap(b => b.polygon || []); return all.length ? { bounds: all } : { center: S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8] }; };
 
 async function loadHeat() {
@@ -505,7 +505,7 @@ function renderScout() {
   </div></div>`;
   $('#rep')?.addEventListener('click', () => openReport());
   const L = window.L; if (!L) { $('#smap').innerHTML = '<p class="muted" style="padding:16px">The map could not load. Check your connection.</p>'; return; }
-  const m = L.map('smap'); sat(L).addTo(m);
+  const m = L.map('smap'); addBase(L, m, S.settings, toast);
   const hv = homeView(); hv.bounds ? m.fitBounds(hv.bounds, { padding: [30, 30], maxZoom: 19 }) : m.setView(hv.center, 17);
   S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fill: false, interactive: false }).addTo(m));
   setupHeat(m);
@@ -577,7 +577,7 @@ function openReport() {
     const inB = S.blocks.find(b => b.polygon?.length > 2 && inPoly(ll, b.polygon)); $('#rb', dlg).value = inB ? inB.id : '';
   };
   if (L) {
-    sm = L.map($('#spotmap', dlg)); sat(L).addTo(sm);
+    sm = L.map($('#spotmap', dlg)); addBase(L, sm, S.settings, toast);
     const hv = homeView(); hv.bounds ? sm.fitBounds(hv.bounds, { padding: [10, 10], maxZoom: 19 }) : sm.setView(hv.center, 17);
     S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .08, interactive: false }).addTo(sm));
     sm.on('click', e => setSpot([+e.latlng.lat.toFixed(7), +e.latlng.lng.toFixed(7)], 'Spot set on the map.'));
@@ -653,20 +653,29 @@ function openBlock(b) {
   };
 }
 function openSettings() {
-  const s = S.settings || {};
+  const s = S.settings || {}, mk = mapKeys(s);
   dlg.innerHTML = `<form id="sf"><div class="dh"><h3 style="flex:1">Vineyard settings</h3><button type="button" class="btn small" id="x">Close</button></div><div class="db">
     <label for="sn">Vineyard name</label><input id="sn" value="${esc(s.vineyard_name || '')}">
     <div class="f2"><div><label for="sla">Latitude</label><input id="sla" type="number" step="any" value="${esc(s.lat ?? '')}"></div>
     <div><label for="slo">Longitude</label><input id="slo" type="number" step="any" value="${esc(s.lon ?? '')}"></div></div>
     <button type="button" class="btn small" id="smc" style="margin-top:8px">Use the map's center</button>
-    <p class="muted small">The location is used for weather. It is stored in your database behind the login, not in the app's code.</p></div>
+    <p class="muted small">The location is used for weather. It is stored in your database behind the login, not in the app's code.</p>
+    <h3 style="margin-top:18px">Map imagery</h3>
+    <p class="muted small" style="margin:4px 0 0">Add a key to get sharper satellite photos. Switch imagery with the layers button at the top right of any map.</p>
+    <label for="kmb">Mapbox public token <span class="muted">(starts with pk.)</span></label><input id="kmb" autocomplete="off" spellcheck="false" value="${esc(mk.mapbox || '')}">
+    <label for="kgg">Google Map Tiles API key</label><input id="kgg" autocomplete="off" spellcheck="false" value="${esc(mk.google || '')}">
+    <label for="kdr">Drone map tile URL <span class="muted">(later; with {z}/{x}/{y})</span></label><input id="kdr" autocomplete="off" spellcheck="false" value="${esc(mk.drone || '')}" placeholder="https://…/{z}/{x}/{y}.png"></div>
     <div class="df"><button class="btn primary">Save</button></div></form>`;
   dlg.showModal(); $('#x', dlg).onclick = () => dlg.close();
   $('#smc', dlg).onclick = () => { const c = map.getCenter(); $('#sla', dlg).value = c.lat.toFixed(6); $('#slo', dlg).value = c.lng.toFixed(6); };
   $('#sf', dlg).onsubmit = async e => {
     e.preventDefault();
-    const ns = { ...s, vineyard_name: $('#sn', dlg).value.trim() || 'Vineyard', lat: parseFloat($('#sla', dlg).value), lon: parseFloat($('#slo', dlg).value), timezone: s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone };
-    await store.saveSettings(ns); S.settings = ns; $('#vname').textContent = ns.vineyard_name; dlg.close(); toast('Saved'); refreshWeather(); route();
+    const keys = Object.fromEntries([['mapbox', '#kmb'], ['google', '#kgg'], ['drone', '#kdr']].map(([k, id]) => [k, $(id, dlg).value.trim()]).filter(x => x[1]));
+    const ns = { ...s, vineyard_name: $('#sn', dlg).value.trim() || 'Vineyard', lat: parseFloat($('#sla', dlg).value), lon: parseFloat($('#slo', dlg).value), timezone: s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, map: keys };
+    rememberKeys(keys);
+    if (keys.mapbox || keys.google || keys.drone) localStorage.setItem('vineyard-basemap', keys.drone ? 'drone' : keys.google ? 'google' : 'mapbox');
+    try { await store.saveSettings(ns); }
+    catch (err) { if (!/column|schema cache/i.test(err.message)) throw err; const { map: _m, ...rest } = ns; await store.saveSettings(rest); toast('Map keys saved on this device only until the database update is run', 5000); } S.settings = ns; $('#vname').textContent = ns.vineyard_name; dlg.close(); toast('Saved'); refreshWeather(); route();
   };
 }
 

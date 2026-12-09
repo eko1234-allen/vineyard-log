@@ -1,6 +1,6 @@
 // Weather from Open-Meteo (free, no key). Forecast + recent days, and the
 // historical archive for season totals (growing degree days, rainfall).
-import { gdd } from './guide.js?v=2026121002';
+import { gdd } from './guide.js?v=2026121003';
 
 const UNITS = 'temperature_unit=fahrenheit&precipitation_unit=inch&wind_speed_unit=mph';
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
