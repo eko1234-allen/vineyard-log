@@ -1,6 +1,6 @@
 // Data layer. Uses Supabase when js/config.js has keys; otherwise a local demo
 // store in this browser (for trying the app out before Supabase is set up).
-import { CONFIG } from './config.js?v=2026121003';
+import { CONFIG } from './config.js?v=2026121005';
 
 const BUCKET = 'vineyard-files';
 const uid = () => crypto.randomUUID();

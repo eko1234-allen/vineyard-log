@@ -41,10 +41,51 @@ export function addBase(L, m, settings, onError) {
   const want = localStorage.getItem(PICK);
   const layers = Object.fromEntries(list.map(b => [b.name, b.make()]));
   const first = list.find(b => b.id === want) || list[0];
-  layers[first.name].addTo(m);
+  layers[first.name].addTo(m); m._vlFirst = first.id;
   m.setMaxZoom(22);
   Object.values(layers).forEach(l => l.on('keyerror', e => onError?.(e.message)));
   if (list.length > 1) L.control.layers(layers, null, { position: 'topright', collapsed: true }).addTo(m);
   m.on('baselayerchange', e => { const b = list.find(x => x.name === e.name); if (b) localStorage.setItem(PICK, b.id); });
+  imageryDateBox(L, m);
   return m;
+}
+
+// Shows when the Esri photo under the map center was taken (Esri publishes this; Mapbox and Google don't).
+async function esriDate(lat, lon) {
+  const d = 0.002, q = new URLSearchParams({ geometry: `${lon},${lat}`, geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all', tolerance: '1',
+    mapExtent: `${lon - d},${lat - d},${lon + d},${lat + d}`, imageDisplay: '400,400,96', returnGeometry: 'false', f: 'json' });
+  const r = await fetch('https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify?' + q);
+  const j = await r.json();
+  const hits = (j.results || []).map(x => x.attributes || {}).filter(a => a.SRC_DATE2 || a.SRC_DATE);
+  const best = hits.sort((a, b) => (Number(a.SRC_RES) || 99) - (Number(b.SRC_RES) || 99))[0];
+  if (!best) return null;
+  const raw = best.SRC_DATE2 ?? best.SRC_DATE;
+  const s = String(raw);
+  const dt = /^\d{8}$/.test(s) ? new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)) : new Date(Number(raw) || raw);
+  if (isNaN(dt)) return null;
+  return { date: dt, res: best.SRC_RES ? Number(best.SRC_RES) : null, source: best.NICE_NAME || best.SRC_DESC || '' };
+}
+export function imageryDateBox(L, m) {
+  const box = L.control({ position: 'bottomleft' });
+  box.onAdd = () => { const el = L.DomUtil.create('div', 'imgdate'); el.hidden = true; return el; };
+  box.addTo(m);
+  const el = box.getContainer();
+  let active = localStorage.getItem(PICK) || '', t;
+  const update = () => {
+    clearTimeout(t);
+    if (!/^(esri|clarity)$/.test(active) && active) { el.hidden = true; return; }
+    t = setTimeout(async () => {
+      const c = m.getCenter();
+      try {
+        const info = await esriDate(c.lat, c.lng);
+        if (!info) { el.hidden = true; return; }
+        el.textContent = `Esri photo taken ${info.date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}${info.res ? ` · ${Math.round(info.res * 100)} cm` : ''}`;
+        el.hidden = false;
+      } catch { el.hidden = true; }
+    }, 500);
+  };
+  m.on('moveend', update);
+  m.on('baselayerchange', e => { active = e.name === 'Esri Clarity' ? 'clarity' : e.name === 'Esri World Imagery' ? 'esri' : 'other'; update(); });
+  active = m._vlFirst || active;
+  update();
 }
