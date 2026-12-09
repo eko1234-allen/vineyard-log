@@ -107,6 +107,8 @@ alter table public.measurements add column if not exists n int;            -- ho
 alter table public.measurements add column if not exists sd numeric;       -- standard deviation of those readings
 alter table public.measurements add column if not exists category text;    -- soil, nutrition, water, canopy, fruit...
 alter table public.measurements add column if not exists note text;        -- raw readings, or 'calculated'
+-- Map imagery keys (Mapbox token, Google key, drone tile URL), kept behind the login
+alter table public.settings add column if not exists map jsonb;
 -- Map spot for a log entry (disease scouting heatmap, photo locations)
 alter table public.records add column if not exists lat double precision;
 alter table public.records add column if not exists lon double precision;

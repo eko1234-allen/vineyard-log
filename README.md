@@ -23,6 +23,12 @@ adjusting to each block's growth stage and vine age as the vineyard matures.
   rootstock, planting year, spacing (vine count estimate), status, observed growth stage.
 - **Data**: GDD, temperature, monthly rainfall, any logged measurement by block over time, yield per acre.
 
+## Sharper map imagery
+
+Every map has a layers button (top right). Esri World Imagery and Esri Clarity work with no key. For sharper
+imagery, add keys in **Blocks > Vineyard settings > Map imagery**: a free Mapbox public token (no card), a Google
+Map Tiles API key, or later a drone map's XYZ tile URL. Keys are stored in Supabase behind the login.
+
 ## How it's built
 
 Plain HTML/CSS/JavaScript, no build step. Hosted on GitHub Pages.
