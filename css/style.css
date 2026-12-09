@@ -112,3 +112,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
   .mrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px}.mrow .unit{display:none}
 }
 @media(prefers-reduced-motion:no-preference){.rec,.btn{transition:border-color .15s,background .15s}}
+/* Measure page */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sheets{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.sheet{display:flex;flex-direction:column;gap:3px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:inherit;font:inherit;cursor:pointer}
+.sheet:hover,.sheet:focus-visible{border-color:var(--vine)}
+.sheetfields{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 14px}
+.sfield label{margin-top:8px}
+#derived{margin-top:10px}
+.scroll{overflow-x:auto}

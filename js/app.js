@@ -1,6 +1,7 @@
-import { store } from './data.js?v=2026120901';
-import { loadWeather, WMO } from './weather.js?v=2026120901';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel } from './guide.js?v=2026120901';
+import { store } from './data.js?v=2026121001';
+import { loadWeather, WMO } from './weather.js?v=2026121001';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121001';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre } from './protocols.js?v=2026121001';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -30,6 +31,7 @@ const KINDS = [
   ['note', 'Note', 'note'], ['audio', 'Voice memo / audio', 'audio'], ['video', 'Video', 'video'], ['photo', 'Photo', 'photo'],
   ['spreadsheet', 'Spreadsheet', 'sheet'], ['document', 'Document / PDF', 'doc'], ['lab', 'Lab result / sample', 'lab'],
   ['work', 'Work done', 'work'], ['spray', 'Spray / application', 'spray'], ['harvest', 'Harvest', 'harvest'],
+  ['measure', 'Measurement sheet', 'lab'],
 ];
 const KIND = Object.fromEntries(KINDS.map(k => [k[0], { label: k[1], icon: k[2] }]));
 const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[name] || ICON.note}"/></svg>`;
@@ -38,6 +40,7 @@ const METRICS = [
   ['Cluster weight', 'g'], ['Yield', 'tons'], ['Pruning weight', 'lb/vine'], ['Shoot count', 'per vine'],
   ['Stem water potential', 'bars'], ['Soil moisture', '%'], ['Irrigation', 'gal/vine'], ['Rainfall (gauge)', 'in'], ['Vine count', 'vines'],
 ];
+PROTOCOLS.forEach(p => p.fields.forEach(x => { if (!METRICS.some(m => m[0] === x.metric)) METRICS.push([x.metric, x.unit]); }));
 const kindFromFile = f => f.type.startsWith('audio') ? 'audio' : f.type.startsWith('video') ? 'video' : f.type.startsWith('image') ? 'photo'
   : /\.(csv|xlsx?|ods|tsv)$/i.test(f.name) ? 'spreadsheet' : 'document';
 
@@ -111,7 +114,7 @@ function route() {
   const page = (location.hash || '#today').slice(1);
   document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   S.charts.forEach(c => c.destroy()); S.charts = [];
-  ({ today: renderToday, log: renderLog, blocks: renderBlocks, data: renderData }[page] || renderToday)();
+  ({ today: renderToday, log: renderLog, measure: renderMeasure, blocks: renderBlocks, data: renderData }[page] || renderToday)();
 }
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';
@@ -121,8 +124,9 @@ function renderToday() {
   const W = S.weather;
   const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
   if (!W) {
-    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null);
+    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + measureNowCard();
     $('#quick')?.addEventListener('click', () => openEditor());
+    bindSheetButtons(main);
     return;
   }
   const G = guidance(W, S.blocks, W.todayStr);
@@ -150,9 +154,11 @@ function renderToday() {
       <div class="stat"><div class="v">${esc(STAGE_NAME[G.calendarStage])}</div><div class="muted small">Typical stage for this date</div></div>
     </div></section>
     ${blockStatusCard(G)}
+    ${measureNowCard()}
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
   $('#quick')?.addEventListener('click', () => openEditor());
+  bindSheetButtons(main);
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
 }
 function blockStatusCard(G) {
@@ -214,12 +220,13 @@ async function openRecord(r) {
   <div class="db"><div class="muted small">${esc([fmtDate(r.record_date), KIND[r.kind]?.label, blockName(r.block_id), r.created_by && r.created_by !== 'demo' ? 'by ' + r.created_by : ''].filter(Boolean).join(' · '))}</div>
   ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
   ${r.body ? `<p class="pre">${esc(r.body)}</p>` : ''}
-  ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(m.value)}</td><td>${esc(m.unit)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th><th class="n">Readings</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(fmtNum(m.value))}${m.sd != null ? ` <span class="muted small">± ${esc(fmtNum(m.sd))}</span>` : ''}</td><td>${esc(m.unit)}</td><td class="n muted small">${m.n > 1 ? esc(m.n) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   ${media}</div>
   <div class="df">${canEdit() ? '<button class="btn danger" id="del">Delete</button><span class="spacer"></span><button class="btn primary" id="ed">Edit</button>' : ''}</div>`;
   dlg.showModal();
   $('#x', dlg).onclick = () => dlg.close();
-  $('#ed', dlg)?.addEventListener('click', () => openEditor({ ...r, measurements: ms }));
+  const sheet = r.kind === 'measure' && PROTOCOLS.find(p => p.name === r.title);
+  $('#ed', dlg)?.addEventListener('click', () => sheet ? openSheet(sheet, r.block_id, { ...r, measurements: ms }) : openEditor({ ...r, measurements: ms }));
   $('#del', dlg)?.addEventListener('click', () => confirmDialog(`Delete “${r.title}”${r.file_name ? ' and its file' : ''}? This can't be undone.`, 'Delete', async () => { await store.deleteRecord(r); toast('Deleted'); route(); }));
   if (r.kind === 'spreadsheet' && r.file_path) previewSheet(await store.fileUrl(r.file_path), $('#pv', dlg));
   else if (r.extracted_text && !r.file_type?.match(/^(image|audio|video)/)) $('#pv', dlg) && ($('#pv', dlg).innerHTML = `<div class="preview pre small" style="padding:10px">${esc(r.extracted_text.slice(0, 20000))}</div>`);
@@ -301,6 +308,83 @@ function confirmDialog(msg, action, fn) {
   dlg.innerHTML = `<div class="db" style="padding-top:18px"><p>${esc(msg)}</p></div><div class="df"><button class="btn" id="cn">Cancel</button><button class="btn primary" id="ok">${esc(action)}</button></div>`;
   dlg.showModal(); $('#cn', dlg).onclick = () => dlg.close();
   $('#ok', dlg).onclick = async () => { try { await fn(); } finally { dlg.close(); } };
+}
+
+// ---------- MEASURE (measurement sheets from coursework, see js/protocols.js)
+const fmtNum = v => v == null || v === '' ? '' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+const blockStageNow = b => b.stage_override || calendarStage();
+const sheetBtn = (p, bid) => `<button type="button" class="btn small sheetbtn" data-p="${esc(p.id)}" data-b="${esc(bid || '')}">${esc(p.name)}</button>`;
+function bindSheetButtons(el) { el.querySelectorAll('.sheetbtn').forEach(b => b.onclick = () => canEdit() ? openSheet(PROTOCOL[b.dataset.p], b.dataset.b || null) : toast('Only editors can add measurements')); }
+
+function measureNowCard(limit = 5) {
+  const rows = S.blocks.map(b => ({ b, list: suggestFor(b, blockStageNow(b), leafYear(b.planted_year)) })).filter(x => x.list.length);
+  if (!rows.length) return '';
+  return `<section class="card"><h3 style="margin-bottom:4px">Measure now</h3><p class="muted small" style="margin-top:0">Sheets that fit each block's growth stage and vine age. <a href="#measure">All sheets</a></p>
+    ${rows.map(({ b, list }) => `<div style="margin-top:10px"><div style="font-weight:650">${esc(b.name)} <span class="muted small">${esc(b.status === 'active' || !b.status ? STAGE_NAME[blockStageNow(b)] + ' · ' + ageLabel(leafYear(b.planted_year)) : 'Fallow')}</span></div>
+    <div class="chips">${list.slice(0, limit).map(p => sheetBtn(p, b.id)).join('')}${list.length > limit ? `<a class="btn small" href="#measure">+${list.length - limit} more</a>` : ''}</div></div>`).join('')}</section>`;
+}
+
+function renderMeasure() {
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Measure</h2></div>
+  <p class="muted" style="margin-top:0">Field and lab measurements from viticulture coursework. Pick a sheet, choose the block, type the numbers. Everything charts on the Data page by block and year.</p>
+  <div class="grid2"><div class="stack">${CATEGORIES.map(([c, label]) => `<section class="card"><h3 style="margin-bottom:8px">${esc(label)}</h3><div class="sheets">${PROTOCOLS.filter(p => p.cat === c).map(p => `
+    <button type="button" class="sheet sheetbtn" data-p="${esc(p.id)}"><b>${esc(p.name)}</b><span class="muted small">${esc(p.every || '')}${p.minLeaf ? ` · from leaf ${p.minLeaf}` : ''}${p.maxLeaf ? ` · while young` : ''}</span><span class="muted small">${esc(p.fields.slice(0, 5).map(x => x.metric).join(', '))}${p.fields.length > 5 ? '…' : ''}</span></button>`).join('')}</div></section>`).join('')}</div>
+  <div class="stack">${measureNowCard(99) || ''}<section class="card"><h3>Latest readings</h3><div id="latest" class="scroll"><p class="muted small">Loading…</p></div></section></div></div>`;
+  bindSheetButtons(main);
+  store.measurements().then(ms => {
+    const el = $('#latest'); if (!el) return;
+    if (!ms.length) { el.innerHTML = '<p class="muted small">Nothing measured yet. The latest value of each measurement for each block will show here.</p>'; return; }
+    const blocks = [...new Set(ms.map(m => m.block_id || ''))];
+    const latest = {}; ms.forEach(m => { const k = m.metric + '|' + (m.block_id || ''); if (!latest[k] || latest[k].measured_on <= m.measured_on) latest[k] = m; });
+    const metrics = [...new Set(ms.map(m => m.metric))].sort();
+    el.innerHTML = `<table><thead><tr><th>Measurement</th>${blocks.map(b => `<th class="n">${esc(blockName(b) || 'Whole vineyard')}</th>`).join('')}</tr></thead><tbody>${metrics.map(mt => `<tr><td>${esc(mt)}</td>${blocks.map(b => { const m = latest[mt + '|' + b];
+      return `<td class="n">${m ? `${esc(fmtNum(m.value))} ${esc(m.unit || '')}<div class="muted small">${esc(fmtDate(m.measured_on))}</div>` : '–'}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+  });
+}
+
+function openSheet(p, blockId, r = null) {
+  const prev = {}; (r?.measurements || []).forEach(m => prev[m.metric] = m.note?.startsWith('readings: ') ? m.note.slice(10) : String(m.value));
+  const bid = r?.block_id ?? blockId ?? '';
+  dlg.innerHTML = `<form id="sf" method="dialog"><div class="dh"><h3 style="flex:1">${esc(p.name)}</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
+    <p class="muted small" style="margin-top:0">${esc(p.method)}${p.every ? ` <b>When:</b> ${esc(p.every)}.` : ''}</p>
+    <div class="f2"><div><label for="sb">Block</label><select id="sb"><option value="">Whole vineyard</option>${S.blocks.map(b => `<option value="${esc(b.id)}"${bid === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
+    <div><label for="sd">Date</label><input type="date" id="sd" value="${esc(r?.record_date || todayStr())}" required></div></div>
+    <p class="muted small">Fill in only what you measured. Several readings? Type them all with spaces between (e.g. <code>21.5 22 22.4</code>) and the average is saved.</p>
+    <div class="sheetfields">${p.fields.map((x, i) => `<div class="sfield"><label for="v${i}">${esc(x.metric)}${x.unit ? ` <span class="muted">(${esc(x.unit)})</span>` : ''}</label>
+      <input id="v${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(prev[x.metric] || '')}" placeholder="${x.multi ? 'one or more readings' : ''}">
+      ${x.hint ? `<div class="muted small">${esc(x.hint)}</div>` : ''}<div class="muted small stat-out" id="o${i}"></div></div>`).join('')}</div>
+    <div id="derived" class="muted small"></div>
+    <label for="sn">Notes (sample spots, method, lab name, depth)</label><textarea id="sn">${esc(r?.body || '')}</textarea>
+    <p id="smsg" class="muted small"></p></div>
+    <div class="df"><button class="btn primary" id="ssave">Save</button></div></form>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  const collect = () => {
+    const out = [], vals = {};
+    p.fields.forEach((x, i) => {
+      const raw = $('#v' + i, dlg).value.trim(), st = parseReadings(raw);
+      $('#o' + i, dlg).textContent = st && st.n > 1 ? `Average ${fmtNum(st.value)} ± ${fmtNum(st.sd)} from ${st.n} readings` : '';
+      if (!st) return;
+      vals[x.metric] = st.value;
+      out.push({ metric: x.metric, value: st.value, unit: x.unit || null, n: st.n, sd: st.sd, category: p.cat, note: st.n > 1 ? 'readings: ' + raw : null });
+    });
+    const block = S.blocks.find(b => b.id === $('#sb', dlg).value);
+    const der = (p.derive?.(vals, block) || []).map(d => ({ ...d, n: null, sd: null, category: p.cat, note: 'calculated' }));
+    $('#derived', dlg).innerHTML = der.length ? '<b>Calculated:</b> ' + der.map(d => `${esc(d.metric)} ${esc(fmtNum(d.value))} ${esc(d.unit)}`).join(' · ')
+      : (p.id === 'crop_estimate' && block && !vinesPerAcre(block) ? 'Add row and vine spacing to this block (Blocks page) to get tons per acre.' : '');
+    return [...out, ...der];
+  };
+  $('#sf', dlg).oninput = collect; collect();
+  $('#sf', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const measurements = collect();
+    if (!measurements.length) { $('#smsg', dlg).textContent = 'Type at least one number.'; return; }
+    const rec = { ...(r?.id ? { id: r.id } : {}), kind: 'measure', title: p.name, record_date: $('#sd', dlg).value, block_id: $('#sb', dlg).value || null,
+      body: $('#sn', dlg).value.trim() || null, tags: r?.tags?.length ? r.tags : [p.cat], measurements };
+    $('#ssave', dlg).disabled = true;
+    try { await store.saveRecord(rec, null); dlg.close(); toast('Saved ' + measurements.length + ' measurement' + (measurements.length > 1 ? 's' : '')); route(); }
+    catch (err) { $('#smsg', dlg).textContent = 'Could not save: ' + err.message; $('#ssave', dlg).disabled = false; }
+  };
 }
 
 // ---------- BLOCKS

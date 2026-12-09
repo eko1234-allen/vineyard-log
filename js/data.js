@@ -1,6 +1,6 @@
 // Data layer. Uses Supabase when js/config.js has keys; otherwise a local demo
 // store in this browser (for trying the app out before Supabase is set up).
-import { CONFIG } from './config.js?v=2026120901';
+import { CONFIG } from './config.js?v=2026121001';
 
 const BUCKET = 'vineyard-files';
 const uid = () => crypto.randomUUID();
@@ -50,7 +50,12 @@ function supabaseStore() {
       const saved = chk(await sb.from('records').upsert(row).select().single());
       if (measurements.length) {
         chk(await sb.from('measurements').delete().eq('record_id', saved.id));
-        chk(await sb.from('measurements').insert(measurements.map(m => ({ ...m, record_id: saved.id, block_id: saved.block_id, measured_on: saved.record_date }))));
+        const rows = measurements.map(m => ({ ...m, record_id: saved.id, block_id: saved.block_id, measured_on: saved.record_date }));
+        let res = await sb.from('measurements').insert(rows);
+        // Before the measurement-sheets SQL is run, the extra columns don't exist yet: save the basics.
+        if (res.error && /column|schema cache/i.test(res.error.message))
+          res = await sb.from('measurements').insert(rows.map(({ record_id, block_id, measured_on, metric, value, unit }) => ({ record_id, block_id, measured_on, metric, value, unit })));
+        chk(res);
       }
       return saved;
     },

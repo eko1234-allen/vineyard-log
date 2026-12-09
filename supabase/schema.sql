@@ -102,6 +102,12 @@ create table if not exists public.measurements (
   created_at timestamptz not null default now()
 );
 create index if not exists measurements_metric_idx on public.measurements (metric, measured_on);
+-- Measurement sheets (Measure page): spread of repeated readings and the sheet's category
+alter table public.measurements add column if not exists n int;            -- how many readings were averaged
+alter table public.measurements add column if not exists sd numeric;       -- standard deviation of those readings
+alter table public.measurements add column if not exists category text;    -- soil, nutrition, water, canopy, fruit...
+alter table public.measurements add column if not exists note text;        -- raw readings, or 'calculated'
+create index if not exists measurements_block_idx on public.measurements (block_id, metric, measured_on);
 
 -- Daily weather saved by the app each time it loads, so history builds up over the years
 create table if not exists public.weather_daily (

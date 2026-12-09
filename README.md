@@ -9,6 +9,11 @@ adjusting to each block's growth stage and vine age as the vineyard matures.
   powdery mildew risk, water deficit, wind), season growing degree days and rainfall, block status.
 - **Log**: add anything with a file, block, date, tags and measurements; full-text search (including
   the contents of spreadsheets); filter by type, block and date; play audio and video, preview spreadsheets.
+- **Measure**: measurement sheets from viticulture coursework (soil tests, petiole nutrients, stem water
+  potential, phenology, young-vine growth, canopy and point quadrat, pruning weights and Ravaz, bud dissection,
+  crop estimates, brix/pH/TA, disease and pest scouting, cover crop). Several readings in one box are averaged and
+  their spread kept. Today suggests the sheets that fit each block's growth stage and vine age. Sheets live in
+  `js/protocols.js`; add a line there to add a measurement.
 - **Blocks**: satellite map; draw a block's outline and its acreage is calculated; variety, clone,
   rootstock, planting year, spacing (vine count estimate), status, observed growth stage.
 - **Data**: GDD, temperature, monthly rainfall, any logged measurement by block over time, yield per acre.
