@@ -1,6 +1,6 @@
-import { store } from './data.js';
-import { loadWeather, WMO } from './weather.js';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel } from './guide.js';
+import { store } from './data.js?v=2026120901';
+import { loadWeather, WMO } from './weather.js?v=2026120901';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel } from './guide.js?v=2026120901';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
