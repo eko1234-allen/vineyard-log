@@ -60,6 +60,9 @@ create table if not exists public.blocks (
   created_at timestamptz not null default now()
 );
 
+create or replace function public.tags_text(text[]) returns text
+language sql immutable as $$ select coalesce(array_to_string($1, ' '), '') $$;
+
 -- Everything you log: notes, recordings, photos, spreadsheets, documents, tasks
 create table if not exists public.records (
   id uuid primary key default gen_random_uuid(),
@@ -78,7 +81,7 @@ create table if not exists public.records (
   created_at timestamptz not null default now(),
   search tsvector generated always as (
     setweight(to_tsvector('english', coalesce(title,'')), 'A') ||
-    setweight(to_tsvector('english', array_to_string(tags,' ')), 'A') ||
+    setweight(to_tsvector('english', public.tags_text(tags)), 'A') ||
     setweight(to_tsvector('english', coalesce(body,'')), 'B') ||
     setweight(to_tsvector('english', coalesce(file_name,'')), 'C') ||
     setweight(to_tsvector('english', left(coalesce(extracted_text,''), 200000)), 'D')
