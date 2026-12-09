@@ -1,0 +1,449 @@
+import { store } from './data.js';
+import { loadWeather, WMO } from './weather.js';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel } from './guide.js';
+
+// ---------- helpers
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const parseDay = s => new Date(s + 'T12:00:00');
+const fmtDate = s => s ? parseDay(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const dow = s => parseDay(s).toLocaleDateString(undefined, { weekday: 'short' });
+const fmtSize = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+const main = $('#main'), dlg = $('#dlg');
+function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); }
+const PALETTE = ['#9b2335', '#c9a227', '#3d6b35', '#2d6a9f', '#8a4fa3', '#c2621b'];
+
+const ICON = {
+  note: 'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8',
+  audio: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+  video: 'M3 6h12v12H3zM15 10l6-3v10l-6-3',
+  photo: 'M3 6h4l2-2h6l2 2h4v13H3zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+  sheet: 'M4 4h16v16H4zM4 10h16M4 15h16M10 4v16',
+  doc: 'M6 3h9l4 4v14H6zM9 13h7M9 17h5',
+  lab: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3',
+  work: 'M14 6l4 4-9 9H5v-4zM13 7l4 4',
+  spray: 'M8 8h6v13H8zM11 8V5h4M17 4h2M17 7h3M17 10h2',
+  harvest: 'M12 4c0 3-2 4-2 4m2-4c2 0 3 1 3 1M9 11a2.5 2.5 0 1 0 0 .1M15 11a2.5 2.5 0 1 0 0 .1M12 15a2.5 2.5 0 1 0 0 .1M12 19a2 2 0 1 0 0 .1',
+};
+const KINDS = [
+  ['note', 'Note', 'note'], ['audio', 'Voice memo / audio', 'audio'], ['video', 'Video', 'video'], ['photo', 'Photo', 'photo'],
+  ['spreadsheet', 'Spreadsheet', 'sheet'], ['document', 'Document / PDF', 'doc'], ['lab', 'Lab result / sample', 'lab'],
+  ['work', 'Work done', 'work'], ['spray', 'Spray / application', 'spray'], ['harvest', 'Harvest', 'harvest'],
+];
+const KIND = Object.fromEntries(KINDS.map(k => [k[0], { label: k[1], icon: k[2] }]));
+const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[name] || ICON.note}"/></svg>`;
+const METRICS = [
+  ['Brix', '°Bx'], ['pH', ''], ['TA', 'g/L'], ['YAN', 'mg/L'], ['Berry weight', 'g'], ['Cluster count', 'per vine'],
+  ['Cluster weight', 'g'], ['Yield', 'tons'], ['Pruning weight', 'lb/vine'], ['Shoot count', 'per vine'],
+  ['Stem water potential', 'bars'], ['Soil moisture', '%'], ['Irrigation', 'gal/vine'], ['Rainfall (gauge)', 'in'], ['Vine count', 'vines'],
+];
+const kindFromFile = f => f.type.startsWith('audio') ? 'audio' : f.type.startsWith('video') ? 'video' : f.type.startsWith('image') ? 'photo'
+  : /\.(csv|xlsx?|ods|tsv)$/i.test(f.name) ? 'spreadsheet' : 'document';
+
+// ---------- state
+const S = { me: null, settings: null, blocks: [], weather: null, weatherErr: null, filters: {}, charts: [] };
+const blockName = id => S.blocks.find(b => b.id === id)?.name || '';
+const blockColor = (b, i) => b.color || PALETTE[i % PALETTE.length];
+
+async function loadSheetJS() {
+  if (window.XLSX) return window.XLSX;
+  await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = bad; document.head.append(s); });
+  return window.XLSX;
+}
+
+// ---------- boot / auth
+async function boot() {
+  const session = await store.session();
+  if (!session) return renderLogin();
+  S.me = await store.me();
+  if (!S.me?.role) return renderNotMember();
+  $('#userBox').textContent = store.mode === 'demo' ? 'Demo mode' : S.me.email;
+  $('#userBox').onclick = () => store.mode === 'cloud' && confirmDialog('Sign out?', 'Sign out', async () => { await store.signOut(); location.reload(); });
+  [S.settings, S.blocks] = await Promise.all([store.settings(), store.blocks()]);
+  if (S.settings?.vineyard_name) { $('#vname').textContent = S.settings.vineyard_name; document.title = S.settings.vineyard_name; }
+  refreshWeather();
+  window.addEventListener('hashchange', route);
+  route();
+}
+store.onAuth(s => { if (s && !S.me) boot(); });
+
+function renderLogin() {
+  $('#tabs').hidden = true;
+  main.innerHTML = `<div class="card login"><h2>Sign in</h2>
+    <p class="muted">Enter your email and we'll send you a sign-in link. Only people on the vineyard's member list can see its records.</p>
+    <form id="lf"><label for="em">Email</label><input id="em" type="email" required autocomplete="email">
+    <div class="row" style="margin-top:14px"><button class="btn primary">Email me a link</button></div></form><p id="lmsg" class="muted small"></p></div>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    try { await store.signIn($('#em').value.trim()); $('#lmsg').textContent = 'Check your email for the sign-in link. You can close this tab.'; }
+    catch (err) { $('#lmsg').textContent = 'Could not send the link: ' + err.message; }
+  };
+}
+function renderNotMember() {
+  main.innerHTML = `<div class="card login"><h2>Not on the member list yet</h2><p>You're signed in as <b>${esc(S.me?.email)}</b>, but this email isn't on the vineyard's member list. Ask the owner to add it in Supabase (members table).</p>
+  <button class="btn" id="so">Sign out</button></div>`;
+  $('#so').onclick = async () => { await store.signOut(); location.reload(); };
+}
+
+async function refreshWeather() {
+  if (S.settings?.lat == null || S.settings?.lon == null) { S.weatherErr = 'Set the vineyard location on the Blocks page to get weather.'; return; }
+  try {
+    S.weather = await loadWeather(S.settings.lat, S.settings.lon, S.settings.timezone);
+    S.weatherErr = null;
+    if (S.me.role === 'editor') store.saveWeather(S.weather.history.slice(-30)).catch(() => {});
+  } catch (e) { S.weatherErr = 'Weather could not load: ' + e.message; }
+  if ((location.hash || '#today') === '#today' || location.hash === '#data') route();
+}
+
+function route() {
+  const page = (location.hash || '#today').slice(1);
+  document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  S.charts.forEach(c => c.destroy()); S.charts = [];
+  ({ today: renderToday, log: renderLog, blocks: renderBlocks, data: renderData }[page] || renderToday)();
+}
+const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
+const canEdit = () => S.me?.role === 'editor';
+
+// ---------- TODAY
+function renderToday() {
+  const W = S.weather;
+  const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
+  if (!W) {
+    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null);
+    $('#quick')?.addEventListener('click', () => openEditor());
+    return;
+  }
+  const G = guidance(W, S.blocks, W.todayStr);
+  const alertDays = new Set(G.alerts.filter(a => a.level === 'high' || a.level === 'watch').flatMap(a => a.days));
+  const fc = W.daily.filter(d => d.date >= W.todayStr);
+  const c = W.current || {};
+  main.innerHTML = demoBanner() + head + `<div class="grid2"><div class="stack">
+    <section class="card"><div class="now"><div class="temp">${Math.round(c.temperature_2m ?? fc[0]?.tmax)}°F</div>
+      <div><div style="font-weight:650">${esc(WMO[c.weather_code] || '')}</div><div class="muted small">Humidity ${esc(c.relative_humidity_2m ?? '–')}% · Wind ${Math.round(c.wind_speed_10m ?? 0)} mph · Updated ${W.fetchedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div></div>
+      <div class="forecast" aria-label="10-day forecast">${fc.map(d => `<div class="day${alertDays.has(d.date) ? ' alert' : ''}">
+        <b>${d.date === W.todayStr ? 'Today' : dow(d.date)}</b><span class="muted small">${parseDay(d.date).getMonth() + 1}/${parseDay(d.date).getDate()}</span>
+        <div class="hi">${Math.round(d.tmax)}°</div><div class="muted">${Math.round(d.tmin)}°</div>
+        <div class="small" title="${esc(WMO[d.code] || '')}">${esc((WMO[d.code] || '').replace('Thunderstorms', 'Storms'))}</div>
+        <div class="rain small">${d.precip >= 0.01 ? d.precip.toFixed(2) + '″' : '&nbsp;'}</div>
+        <div class="bar" title="Chance of rain ${d.pop ?? 0}%"><i style="width:${d.pop ?? 0}%"></i></div></div>`).join('')}</div>
+    </section>
+    <section class="card"><h2 style="margin-bottom:12px">What it means for the vines</h2><div class="alerts">${G.alerts.map(a => `
+      <div class="alert-item ${a.level}"><h3>${esc(a.title)}${a.level === 'high' ? '<span class="tag high">Act now</span>' : a.level === 'watch' ? '<span class="tag watch">Watch</span>' : ''}</h3>
+      <div class="small" style="margin-top:4px">${esc(a.detail)}</div>${a.days.length ? `<div class="muted small" style="margin-top:4px">${a.days.map(x => dow(x) + ' ' + (parseDay(x).getMonth() + 1) + '/' + parseDay(x).getDate()).join(', ')}</div>` : ''}</div>`).join('')}</div>
+      <p class="muted small" style="margin-bottom:0">Guidance is based on the forecast, each block's growth stage and vine age. Set an observed stage on a block when it differs from the calendar.</p></section>
+    </div><div class="stack">
+    <section class="card"><h3 style="margin-bottom:10px">Season so far</h3><div class="stats">
+      <div class="stat"><div class="v">${Math.round(W.seasonGdd).toLocaleString()}</div><div class="muted small">Growing degree days (°F), ${W.inSeason ? 'since Apr 1' : W.gsYear + ' season'}</div></div>
+      <div class="stat"><div class="v">${W.waterYearRain.toFixed(1)}″</div><div class="muted small">Rain since ${fmtDate(W.waterYearStart)}</div></div>
+      <div class="stat"><div class="v">${esc(STAGE_NAME[G.calendarStage])}</div><div class="muted small">Typical stage for this date</div></div>
+    </div></section>
+    ${blockStatusCard(G)}
+    <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
+  </div></div>`;
+  $('#quick')?.addEventListener('click', () => openEditor());
+  store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
+}
+function blockStatusCard(G) {
+  const list = G ? G.blocks : S.blocks;
+  if (!list.length) return `<section class="card"><h3>Blocks</h3><p class="muted small">No blocks yet. Add them on the <a href="#blocks">Blocks</a> page.</p></section>`;
+  return `<section class="card"><h3 style="margin-bottom:10px">Blocks</h3><div class="blockcards">${list.map((b, i) => `
+    <a class="bc" href="#blocks" style="color:inherit;text-decoration:none"><span class="swatch" style="background:${esc(blockColor(b, i))}"></span>
+    <div style="flex:1"><div style="font-weight:650">${esc(b.name)}</div><div class="muted small">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' ac' : ''].filter(Boolean).join(' · '))}</div></div>
+    <div class="small" style="text-align:right">${esc(G ? b.age : (b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year))))}<div class="muted">${esc(G ? (b.stage ? b.stageName + (b.stage_override ? ' (observed)' : '') : '') : '')}</div></div></a>`).join('')}</div></section>`;
+}
+
+// ---------- LOG
+const recRow = r => `<button class="rec" data-id="${esc(r.id)}"><span class="ico">${svg(KIND[r.kind]?.icon)}</span><span style="flex:1">
+  <div class="t">${esc(r.title)}</div><div class="m">${esc([fmtDate(r.record_date), KIND[r.kind]?.label || r.kind, blockName(r.block_id), r.file_name].filter(Boolean).join(' · '))}</div>
+  ${r.body ? `<div class="snip">${esc(r.body)}</div>` : ''}${r.tags?.length ? `<div style="margin-top:4px">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}</span></button>`;
+function bindRecRows(el, rows) { el.querySelectorAll('.rec').forEach(b => b.onclick = () => openRecord(rows.find(r => r.id === b.dataset.id))); }
+
+function renderLog() {
+  const f = S.filters;
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:14px"><h2>Log</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="add">Add to log</button>' : ''}</div>
+  <div class="card"><form class="filters" id="ff">
+    <input type="search" id="fq" placeholder="Search notes, files, tags, spreadsheet contents…" value="${esc(f.q || '')}" aria-label="Search">
+    <select id="fk" aria-label="Type"><option value="">All types</option>${KINDS.map(k => `<option value="${k[0]}"${f.kind === k[0] ? ' selected' : ''}>${esc(k[1])}</option>`).join('')}</select>
+    <select id="fb" aria-label="Block"><option value="">All blocks</option>${S.blocks.map(b => `<option value="${esc(b.id)}"${f.block === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    <input type="date" id="ffrom" value="${esc(f.from || '')}" aria-label="From date">
+    <input type="date" id="fto" value="${esc(f.to || '')}" aria-label="To date">
+  </form><div id="tagline" class="small muted" style="margin-top:8px"></div></div>
+  <div class="reclist" id="list"><p class="muted">Loading…</p></div>`;
+  $('#add')?.addEventListener('click', () => openEditor());
+  let t;
+  const run = async () => {
+    S.filters = { q: $('#fq').value.trim(), kind: $('#fk').value, block: $('#fb').value, from: $('#ffrom').value, to: $('#fto').value, tag: S.filters.tag };
+    $('#tagline').innerHTML = S.filters.tag ? `Tag: <span class="tag">${esc(S.filters.tag)}</span> <button class="btn small" id="clrtag" type="button">Clear tag</button>` : '';
+    $('#clrtag')?.addEventListener('click', () => { S.filters.tag = ''; run(); });
+    try {
+      const rows = await store.records(S.filters);
+      const el = $('#list'); if (!el) return;
+      el.innerHTML = rows.length ? rows.map(recRow).join('') : `<div class="empty">${Object.values(S.filters).some(Boolean) ? 'No entries match.' : 'Nothing logged yet. Tap “Add to log” to save a note, voice memo, photo, video or spreadsheet.'}</div>`;
+      bindRecRows(el, rows);
+      el.querySelectorAll('.tag').forEach(tg => tg.onclick = e => { e.stopPropagation(); S.filters.tag = tg.textContent; run(); });
+    } catch (e) { $('#list').innerHTML = `<div class="empty">Search failed: ${esc(e.message)}</div>`; }
+  };
+  $('#ff').oninput = () => { clearTimeout(t); t = setTimeout(run, 250); };
+  $('#ff').onsubmit = e => { e.preventDefault(); run(); };
+  run();
+}
+
+async function openRecord(r) {
+  const ms = await store.recordMeasurements(r.id);
+  let media = '';
+  if (r.file_path) {
+    const url = await store.fileUrl(r.file_path);
+    const ft = r.file_type || '';
+    media = ft.startsWith('image') ? `<img src="${esc(url)}" alt="">` : ft.startsWith('audio') ? `<audio controls src="${esc(url)}"></audio>`
+      : ft.startsWith('video') ? `<video controls playsinline src="${esc(url)}"></video>` : '';
+    media = `<div class="media" style="margin-top:12px">${media}<div class="row" style="margin-top:8px"><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">Open ${esc(r.file_name)}</a><span class="muted small">${fmtSize(r.file_size || 0)}</span></div><div id="pv"></div></div>`;
+  }
+  dlg.innerHTML = `<div class="dh"><span class="ico" style="color:var(--vine)">${svg(KIND[r.kind]?.icon)}</span><h3 style="flex:1">${esc(r.title)}</h3><button class="btn small" id="x" aria-label="Close">Close</button></div>
+  <div class="db"><div class="muted small">${esc([fmtDate(r.record_date), KIND[r.kind]?.label, blockName(r.block_id), r.created_by && r.created_by !== 'demo' ? 'by ' + r.created_by : ''].filter(Boolean).join(' · '))}</div>
+  ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
+  ${r.body ? `<p class="pre">${esc(r.body)}</p>` : ''}
+  ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(m.value)}</td><td>${esc(m.unit)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${media}</div>
+  <div class="df">${canEdit() ? '<button class="btn danger" id="del">Delete</button><span class="spacer"></span><button class="btn primary" id="ed">Edit</button>' : ''}</div>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  $('#ed', dlg)?.addEventListener('click', () => openEditor({ ...r, measurements: ms }));
+  $('#del', dlg)?.addEventListener('click', () => confirmDialog(`Delete “${r.title}”${r.file_name ? ' and its file' : ''}? This can't be undone.`, 'Delete', async () => { await store.deleteRecord(r); toast('Deleted'); route(); }));
+  if (r.kind === 'spreadsheet' && r.file_path) previewSheet(await store.fileUrl(r.file_path), $('#pv', dlg));
+  else if (r.extracted_text && !r.file_type?.match(/^(image|audio|video)/)) $('#pv', dlg) && ($('#pv', dlg).innerHTML = `<div class="preview pre small" style="padding:10px">${esc(r.extracted_text.slice(0, 20000))}</div>`);
+}
+async function previewSheet(url, el) {
+  if (!el || !url) return;
+  try {
+    const X = await loadSheetJS(); const buf = await (await fetch(url)).arrayBuffer();
+    const wb = X.read(buf); const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = X.utils.sheet_to_json(ws, { header: 1, blankrows: false }).slice(0, 300);
+    el.innerHTML = `<div class="preview"><table>${rows.map((r, i) => `<tr>${r.map(c => i ? `<td${typeof c === 'number' ? ' class="n"' : ''}>${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>
+      <div class="muted small">${esc(wb.SheetNames.length > 1 ? `Showing sheet “${wb.SheetNames[0]}” of ${wb.SheetNames.length}` : '')}</div>`;
+  } catch { el.innerHTML = '<p class="muted small">Preview not available for this file.</p>'; }
+}
+async function extractText(file) {
+  if (/\.(csv|tsv|txt|md|json)$/i.test(file.name) || file.type.startsWith('text')) return (await file.text()).slice(0, 200000);
+  if (/\.(xlsx?|ods)$/i.test(file.name)) {
+    const X = await loadSheetJS(); const wb = X.read(await file.arrayBuffer());
+    return wb.SheetNames.map(n => n + '\n' + X.utils.sheet_to_csv(wb.Sheets[n])).join('\n\n').slice(0, 200000);
+  }
+  return null;
+}
+
+function openEditor(r = {}) {
+  const isNew = !r.id;
+  r = { kind: 'note', record_date: todayStr(), tags: [], measurements: [], ...r };
+  const mrow = (m = {}) => `<div class="mrow"><input list="metrics" placeholder="Measurement" value="${esc(m.metric || '')}" class="mm" aria-label="Measurement">
+    <input type="number" step="any" placeholder="Value" value="${esc(m.value ?? '')}" class="mv" aria-label="Value"><input placeholder="Unit" value="${esc(m.unit || '')}" class="mu unit" aria-label="Unit">
+    <button type="button" class="btn small mx" aria-label="Remove row">✕</button></div>`;
+  dlg.innerHTML = `<form id="ef" method="dialog"><div class="dh"><h3 style="flex:1">${isNew ? 'Add to log' : 'Edit entry'}</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
+    <label for="efile">File (optional): voice memo, video, photo, spreadsheet, PDF</label>
+    <input type="file" id="efile" accept="audio/*,video/*,image/*,.csv,.tsv,.xls,.xlsx,.ods,.pdf,.doc,.docx,.txt,.md">
+    ${r.file_name ? `<div class="muted small">Current file: ${esc(r.file_name)} (choosing a new one replaces it)</div>` : ''}
+    <div class="f2"><div><label for="ek">Type</label><select id="ek">${KINDS.map(k => `<option value="${k[0]}"${r.kind === k[0] ? ' selected' : ''}>${esc(k[1])}</option>`).join('')}</select></div>
+    <div><label for="ed">Date</label><input type="date" id="ed" value="${esc(r.record_date)}" required></div></div>
+    <label for="eb">Block</label><select id="eb"><option value="">Whole vineyard / none</option>${S.blocks.map(b => `<option value="${esc(b.id)}"${r.block_id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    <label for="et">Title</label><input id="et" required value="${esc(r.title || '')}" placeholder="e.g. Walked Sangiovese after the storm">
+    <label for="eby">Notes</label><textarea id="eby" placeholder="What you saw, did, or decided">${esc(r.body || '')}</textarea>
+    <label for="etg">Tags (comma separated)</label><input id="etg" value="${esc((r.tags || []).join(', '))}" placeholder="e.g. irrigation, mildew, crew">
+    <label>Measurements (charted on the Data page)</label><div id="mrows">${(r.measurements.length ? r.measurements : []).map(mrow).join('')}</div>
+    <button type="button" class="btn small" id="addm" style="margin-top:8px">Add measurement</button>
+    <datalist id="metrics">${METRICS.map(m => `<option value="${esc(m[0])}">`).join('')}</datalist>
+    <p id="emsg" class="muted small"></p></div>
+    <div class="df"><button class="btn primary" id="save">Save</button></div></form>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  const bindRows = () => dlg.querySelectorAll('.mrow').forEach(row => {
+    row.querySelector('.mx').onclick = () => row.remove();
+    row.querySelector('.mm').onchange = e => { const m = METRICS.find(x => x[0] === e.target.value); if (m && !row.querySelector('.mu').value) row.querySelector('.mu').value = m[1]; };
+  });
+  bindRows();
+  $('#addm', dlg).onclick = () => { $('#mrows', dlg).insertAdjacentHTML('beforeend', mrow()); bindRows(); };
+  $('#efile', dlg).onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#ek', dlg).value = kindFromFile(f);
+    if (!$('#et', dlg).value) $('#et', dlg).value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    if (f.size > 50e6 && store.mode === 'cloud') $('#emsg', dlg).textContent = 'This file is over 50 MB, the limit on Supabase\'s free plan. Trim or compress it first.';
+  };
+  $('#ef', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const file = $('#efile', dlg).files[0];
+    const rec = {
+      ...(r.id ? { id: r.id } : {}), kind: $('#ek', dlg).value, record_date: $('#ed', dlg).value, block_id: $('#eb', dlg).value || null,
+      title: $('#et', dlg).value.trim(), body: $('#eby', dlg).value.trim() || null,
+      tags: $('#etg', dlg).value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+      measurements: [...dlg.querySelectorAll('.mrow')].map(row => ({ metric: row.querySelector('.mm').value.trim(), value: parseFloat(row.querySelector('.mv').value), unit: row.querySelector('.mu').value.trim() || null })).filter(m => m.metric && Number.isFinite(m.value)),
+    };
+    if (r.file_path && !file) Object.assign(rec, { file_path: r.file_path, file_name: r.file_name, file_type: r.file_type, file_size: r.file_size, extracted_text: r.extracted_text });
+    $('#save', dlg).disabled = true;
+    try {
+      if (file) { $('#emsg', dlg).textContent = 'Reading file…'; rec.extracted_text = await extractText(file).catch(() => null); }
+      await store.saveRecord(rec, file, m => $('#emsg', dlg).textContent = m);
+      dlg.close(); toast('Saved'); route();
+    } catch (err) { $('#emsg', dlg).textContent = 'Could not save: ' + err.message; $('#save', dlg).disabled = false; }
+  };
+}
+
+function confirmDialog(msg, action, fn) {
+  dlg.innerHTML = `<div class="db" style="padding-top:18px"><p>${esc(msg)}</p></div><div class="df"><button class="btn" id="cn">Cancel</button><button class="btn primary" id="ok">${esc(action)}</button></div>`;
+  dlg.showModal(); $('#cn', dlg).onclick = () => dlg.close();
+  $('#ok', dlg).onclick = async () => { try { await fn(); } finally { dlg.close(); } };
+}
+
+// ---------- BLOCKS
+function polyAcres(pts) {
+  if (!pts || pts.length < 3) return 0;
+  const R = 6378137, rad = Math.PI / 180; let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [la1, lo1] = pts[i], [la2, lo2] = pts[(i + 1) % pts.length];
+    s += (lo2 - lo1) * rad * (2 + Math.sin(la1 * rad) + Math.sin(la2 * rad));
+  }
+  return Math.abs(s * R * R / 2) / 4046.856;
+}
+let map, layers = [], drawing = null;
+function renderBlocks() {
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:14px"><h2>Blocks</h2><span class="spacer"></span>
+    ${canEdit() ? '<button class="btn" id="sett">Vineyard settings</button><button class="btn primary" id="newb">Draw a new block</button>' : ''}</div>
+    <div class="grid2"><div><div id="dh"></div><div id="map"></div><p class="muted small">Satellite imagery: Esri World Imagery. Acreage is measured from each block's outline; redraw an outline to correct it.</p></div>
+    <div class="blockcards" id="bl"></div></div>`;
+  const L = window.L;
+  const center = S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8];
+  map = L.map('map', { zoomControl: true }).setView(center, S.settings?.lat != null ? 18 : 9);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery © Esri' }).addTo(map);
+  layers = [];
+  const all = [];
+  S.blocks.forEach((b, i) => {
+    if (!b.polygon?.length) return;
+    const p = L.polygon(b.polygon, { color: blockColor(b, i), weight: 3, fillOpacity: b.status === 'fallow' ? .08 : .25, dashArray: b.status === 'fallow' ? '6 6' : null }).addTo(map);
+    p.bindTooltip(b.name, { permanent: true, direction: 'center', className: '' }); p.on('click', () => !drawing && openBlock(b));
+    layers.push(p); all.push(...b.polygon);
+  });
+  if (all.length) map.fitBounds(all, { padding: [30, 30], maxZoom: 19 });
+  $('#bl').innerHTML = S.blocks.length ? S.blocks.map((b, i) => `<button class="rec" data-id="${esc(b.id)}"><span class="swatch" style="background:${esc(blockColor(b, i))};margin-top:5px"></span><span style="flex:1">
+    <div class="t">${esc(b.name)}</div><div class="m">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'no outline', b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year)), b.stage_override ? 'Observed: ' + STAGE_NAME[b.stage_override] : ''].filter(Boolean).join(' · '))}</div>
+    ${b.notes ? `<div class="snip">${esc(b.notes)}</div>` : ''}</span></button>`).join('') : '<div class="card muted">No blocks yet. Use “Draw a new block” and click the corners of a block on the map.</div>';
+  $('#bl').querySelectorAll('.rec').forEach(el => el.onclick = () => openBlock(S.blocks.find(b => b.id === el.dataset.id)));
+  $('#newb')?.addEventListener('click', () => startDraw({}));
+  $('#sett')?.addEventListener('click', openSettings);
+}
+function startDraw(block) {
+  const L = window.L; dlg.open && dlg.close();
+  drawing = { pts: [], line: L.polyline([], { color: '#e1b75a', weight: 3 }).addTo(map), marks: [] };
+  $('#dh').innerHTML = `<div class="drawhint">Click each corner of the block on the map, then Finish. <span class="row" style="margin-top:6px"><button class="btn small" id="du">Undo point</button><button class="btn small" id="dc">Cancel</button><button class="btn small primary" id="df">Finish</button></span></div>`;
+  const onClick = e => { drawing.pts.push([e.latlng.lat, e.latlng.lng]); drawing.line.setLatLngs([...drawing.pts, drawing.pts[0]]); drawing.marks.push(L.circleMarker(e.latlng, { radius: 4, color: '#e1b75a' }).addTo(map)); };
+  map.on('click', onClick);
+  const stop = () => { map.off('click', onClick); drawing.line.remove(); drawing.marks.forEach(m => m.remove()); const pts = drawing.pts; drawing = null; $('#dh').innerHTML = ''; return pts; };
+  $('#du').onclick = () => { drawing.pts.pop(); drawing.marks.pop()?.remove(); drawing.line.setLatLngs(drawing.pts.length ? [...drawing.pts, drawing.pts[0]] : []); };
+  $('#dc').onclick = () => { stop(); if (block.id) openBlock(block); };
+  $('#df').onclick = () => {
+    if (drawing.pts.length < 3) return toast('Click at least 3 corners first');
+    const pts = stop().map(([a, b]) => [+a.toFixed(6), +b.toFixed(6)]);
+    openBlock({ ...block, polygon: pts, area_acres: +polyAcres(pts).toFixed(3) });
+  };
+}
+function openBlock(b) {
+  const ed = canEdit(), dis = ed ? '' : ' disabled';
+  const vines = b.area_acres && b.row_spacing_ft && b.vine_spacing_ft ? Math.round(b.area_acres * 43560 / (b.row_spacing_ft * b.vine_spacing_ft)) : null;
+  dlg.innerHTML = `<form id="bf"><div class="dh"><h3 style="flex:1">${b.id ? esc(b.name) : 'New block'}</h3><button type="button" class="btn small" id="x">Close</button></div><div class="db">
+    <div class="f2"><div><label for="bn">Name</label><input id="bn" required value="${esc(b.name || '')}"${dis}></div>
+    <div><label for="bv">Variety</label><input id="bv" value="${esc(b.variety || '')}"${dis}></div>
+    <div><label for="bcl">Clone</label><input id="bcl" value="${esc(b.clone || '')}"${dis}></div>
+    <div><label for="brs">Rootstock</label><input id="brs" value="${esc(b.rootstock || '')}"${dis}></div>
+    <div><label for="bpy">Year planted</label><input id="bpy" type="number" min="1900" max="2100" value="${esc(b.planted_year || '')}"${dis}></div>
+    <div><label for="bst">Status</label><select id="bst"${dis}>${[['active', 'Planted'], ['fallow', 'Fallow / replanting'], ['removed', 'Removed']].map(([v, l]) => `<option value="${v}"${(b.status || 'active') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div><label for="bso">Growth stage</label><select id="bso"${dis}><option value="">Use calendar estimate</option>${STAGES.map(s => `<option value="${s[0]}"${b.stage_override === s[0] ? ' selected' : ''}>${esc(s[1])} (observed)</option>`).join('')}</select></div>
+    <div><label for="bco">Map colour</label><input id="bco" type="color" value="${esc(b.color || PALETTE[S.blocks.indexOf(b) % PALETTE.length] || PALETTE[0])}"${dis}></div>
+    <div><label for="brw">Row spacing (ft)</label><input id="brw" type="number" step="any" value="${esc(b.row_spacing_ft || '')}"${dis}></div>
+    <div><label for="bvs">Vine spacing (ft)</label><input id="bvs" type="number" step="any" value="${esc(b.vine_spacing_ft || '')}"${dis}></div></div>
+    <p><b>${b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'No outline yet'}</b>${vines ? ` · about ${vines.toLocaleString()} vines at this spacing` : ''}</p>
+    <label for="bno">Notes</label><textarea id="bno"${dis}>${esc(b.notes || '')}</textarea>
+    ${b.id ? `<p><a href="#log" id="blog">See this block's log entries</a></p>` : ''}<p id="bmsg" class="muted small"></p></div>
+    ${ed ? `<div class="df">${b.id ? '<button type="button" class="btn danger" id="bdel">Delete</button>' : ''}<button type="button" class="btn" id="bdraw">${b.polygon ? 'Redraw outline' : 'Draw outline'}</button><span class="spacer"></span><button class="btn primary">Save</button></div>` : ''}</form>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  $('#blog', dlg)?.addEventListener('click', () => { S.filters = { block: b.id }; dlg.close(); });
+  const read = () => ({ ...b, name: $('#bn', dlg).value.trim(), variety: $('#bv', dlg).value.trim() || null, clone: $('#bcl', dlg).value.trim() || null, rootstock: $('#brs', dlg).value.trim() || null,
+    planted_year: parseInt($('#bpy', dlg).value) || null, status: $('#bst', dlg).value, stage_override: $('#bso', dlg).value || null, color: $('#bco', dlg).value,
+    row_spacing_ft: parseFloat($('#brw', dlg).value) || null, vine_spacing_ft: parseFloat($('#bvs', dlg).value) || null, notes: $('#bno', dlg).value.trim() || null });
+  $('#bdraw', dlg)?.addEventListener('click', () => { const cur = read(); dlg.close(); if (location.hash !== '#blocks') { location.hash = '#blocks'; setTimeout(() => startDraw(cur), 300); } else startDraw(cur); });
+  $('#bdel', dlg)?.addEventListener('click', () => confirmDialog(`Delete block “${b.name}”? Its log entries stay, without a block.`, 'Delete', async () => { await store.deleteBlock(b.id); S.blocks = await store.blocks(); route(); }));
+  $('#bf', dlg).onsubmit = async e => {
+    e.preventDefault();
+    try { await store.saveBlock(read()); S.blocks = await store.blocks(); dlg.close(); toast('Block saved'); route(); }
+    catch (err) { $('#bmsg', dlg).textContent = 'Could not save: ' + err.message; }
+  };
+}
+function openSettings() {
+  const s = S.settings || {};
+  dlg.innerHTML = `<form id="sf"><div class="dh"><h3 style="flex:1">Vineyard settings</h3><button type="button" class="btn small" id="x">Close</button></div><div class="db">
+    <label for="sn">Vineyard name</label><input id="sn" value="${esc(s.vineyard_name || '')}">
+    <div class="f2"><div><label for="sla">Latitude</label><input id="sla" type="number" step="any" value="${esc(s.lat ?? '')}"></div>
+    <div><label for="slo">Longitude</label><input id="slo" type="number" step="any" value="${esc(s.lon ?? '')}"></div></div>
+    <button type="button" class="btn small" id="smc" style="margin-top:8px">Use the map's center</button>
+    <p class="muted small">The location is used for weather. It is stored in your database behind the login, not in the app's code.</p></div>
+    <div class="df"><button class="btn primary">Save</button></div></form>`;
+  dlg.showModal(); $('#x', dlg).onclick = () => dlg.close();
+  $('#smc', dlg).onclick = () => { const c = map.getCenter(); $('#sla', dlg).value = c.lat.toFixed(6); $('#slo', dlg).value = c.lng.toFixed(6); };
+  $('#sf', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const ns = { ...s, vineyard_name: $('#sn', dlg).value.trim() || 'Vineyard', lat: parseFloat($('#sla', dlg).value), lon: parseFloat($('#slo', dlg).value), timezone: s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+    await store.saveSettings(ns); S.settings = ns; $('#vname').textContent = ns.vineyard_name; dlg.close(); toast('Saved'); refreshWeather(); route();
+  };
+}
+
+// ---------- DATA
+function renderData() {
+  const W = S.weather;
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:14px"><h2>Data</h2></div><div class="charts">
+    <section class="card"><h3>Growing degree days, ${W ? W.gsYear : ''} season</h3><p class="muted small">Cumulative °F above 50, Apr 1 to Oct 31. Compare years to see if the season is running early or late.</p><div class="fig"><canvas id="c1"></canvas></div></section>
+    <section class="card"><h3>Temperature</h3><p class="muted small">Daily highs and lows, recent months and the 10-day forecast.</p><div class="fig"><canvas id="c2"></canvas></div></section>
+    <section class="card"><h3>Rainfall by month</h3><p class="muted small">Water year from October 1.</p><div class="fig"><canvas id="c3"></canvas></div></section>
+    <section class="card"><div class="row"><h3 style="flex:1">Measurements</h3><select id="mm" style="width:auto"></select></div><p class="muted small" id="mmh">Logged values by block over time.</p><div class="fig"><canvas id="c4"></canvas></div></section>
+  </div><section class="card" style="margin-top:18px"><h3>Yield by block</h3><div id="yt" class="scroll"></div></section>`;
+  const C = window.Chart; if (!C) return;
+  const resolve = v => { const el = document.createElement('i'); el.style.color = `var(${v})`; document.body.append(el); const c = getComputedStyle(el).color; el.remove(); return c; };
+  C.defaults.color = resolve('--muted'); C.defaults.borderColor = resolve('--line'); C.defaults.animation = false; C.defaults.font.family = 'Figtree, system-ui, sans-serif';
+  const opts = (y) => ({ responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' } }, scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { title: { display: !!y, text: y } } } });
+  if (W) {
+    S.charts.push(new C($('#c1'), { type: 'line', data: { labels: W.gddSeries.map(d => d.date.slice(5)), datasets: [{ label: 'GDD', data: W.gddSeries.map(d => Math.round(d.gdd)), borderColor: '#9b2335', pointRadius: 0, fill: false }] }, options: opts('°F days') }));
+    const hist = W.history.slice(-120), fc = W.daily.filter(d => d.date >= W.todayStr), all = [...hist, ...fc];
+    S.charts.push(new C($('#c2'), { type: 'line', data: { labels: all.map(d => d.date.slice(5)), datasets: [
+      { label: 'High', data: all.map(d => d.tmax), borderColor: '#c2621b', pointRadius: 0, segment: { borderDash: c => c.p0DataIndex >= hist.length - 1 ? [5, 4] : undefined } },
+      { label: 'Low', data: all.map(d => d.tmin), borderColor: '#2d6a9f', pointRadius: 0, segment: { borderDash: c => c.p0DataIndex >= hist.length - 1 ? [5, 4] : undefined } }] }, options: opts('°F') }));
+    const months = {}; W.history.filter(d => d.date >= W.waterYearStart).forEach(d => { const k = d.date.slice(0, 7); months[k] = (months[k] || 0) + (d.precip || 0); });
+    const mk = Object.keys(months).sort();
+    S.charts.push(new C($('#c3'), { type: 'bar', data: { labels: mk.map(k => new Date(k + '-15T12:00').toLocaleDateString(undefined, { month: 'short' })), datasets: [{ label: 'Rain (in)', data: mk.map(k => +months[k].toFixed(2)), backgroundColor: '#2d6a9f', borderRadius: 4 }] }, options: { ...opts('inches'), plugins: { legend: { display: false } } } }));
+  } else ['#c1', '#c2', '#c3'].forEach(s => $(s).parentElement.innerHTML = `<p class="muted">${esc(S.weatherErr || 'Loading weather…')}</p>`);
+
+  store.measurements().then(ms => {
+    const metrics = [...new Set(ms.map(m => m.metric))].sort();
+    const sel = $('#mm'); if (!sel) return;
+    if (!metrics.length) { sel.hidden = true; $('#c4').parentElement.innerHTML = '<p class="muted">No measurements yet. Add them to a log entry (brix, pH, TA, pruning weight, yield…) and they chart here.</p>'; }
+    else {
+      sel.innerHTML = metrics.map(m => `<option>${esc(m)}</option>`).join('');
+      let ch;
+      const draw = () => {
+        ch?.destroy(); const rows = ms.filter(m => m.metric === sel.value);
+        const groups = {}; rows.forEach(m => (groups[m.block_id || ''] ||= []).push({ x: m.measured_on, y: +m.value }));
+        const labels = [...new Set(rows.map(m => m.measured_on))].sort();
+        ch = new C($('#c4'), { type: 'line', data: { labels, datasets: Object.entries(groups).map(([bid, pts], i) => {
+          const bi = S.blocks.findIndex(b => b.id === bid);
+          return { label: blockName(bid) || 'Whole vineyard', data: labels.map(l => pts.find(p => p.x === l)?.y ?? null), spanGaps: true, borderColor: bi >= 0 ? blockColor(S.blocks[bi], bi) : '#666', backgroundColor: bi >= 0 ? blockColor(S.blocks[bi], bi) : '#666' };
+        }) }, options: opts(rows[0]?.unit || '') });
+        S.charts.push(ch);
+      };
+      sel.onchange = draw; draw();
+    }
+    const y = ms.filter(m => /^yield$/i.test(m.metric));
+    const byKey = {}; y.forEach(m => { const k = m.block_id + '|' + m.measured_on.slice(0, 4); byKey[k] = (byKey[k] || 0) + Number(m.value); });
+    const keys = Object.keys(byKey).sort((a, b) => b.split('|')[1] - a.split('|')[1]);
+    $('#yt').innerHTML = keys.length ? `<table><thead><tr><th>Year</th><th>Block</th><th class="n">Tons</th><th class="n">Acres</th><th class="n">Tons / acre</th></tr></thead><tbody>${keys.map(k => {
+      const [bid, yr] = k.split('|'), b = S.blocks.find(x => x.id === bid), ac = b?.area_acres ? Number(b.area_acres) : null;
+      return `<tr><td>${esc(yr)}</td><td>${esc(b?.name || 'Whole vineyard')}</td><td class="n">${byKey[k].toFixed(2)}</td><td class="n">${ac ? ac.toFixed(2) : '–'}</td><td class="n">${ac ? (byKey[k] / ac).toFixed(2) : '–'}</td></tr>`; }).join('')}</tbody></table>`
+      : '<p class="muted small">Log a “Yield” measurement in tons on a Harvest entry for each block, and yield per acre appears here by year.</p>';
+  });
+}
+
+boot().catch(e => { main.innerHTML = `<div class="card">Something went wrong starting the app: ${esc(e.message)}</div>`; });
