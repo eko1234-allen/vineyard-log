@@ -71,13 +71,24 @@ store.onAuth(s => { if (s && !S.me) boot(); });
 function renderLogin() {
   $('#tabs').hidden = true;
   main.innerHTML = `<div class="card login"><h2>Sign in</h2>
-    <p class="muted">Enter your email and we'll send you a sign-in link. Only people on the vineyard's member list can see its records.</p>
+    <p class="muted">Only people on the vineyard's member list can see its records. The first person to create an account becomes the owner.</p>
     <form id="lf"><label for="em">Email</label><input id="em" type="email" required autocomplete="email">
-    <div class="row" style="margin-top:14px"><button class="btn primary">Email me a link</button></div></form><p id="lmsg" class="muted small"></p></div>`;
+    <label for="pw">Password</label><input id="pw" type="password" required minlength="8" autocomplete="current-password">
+    <div class="row" style="margin-top:14px"><button class="btn primary" id="si">Sign in</button><button class="btn" type="button" id="su">Create account</button></div></form>
+    <p id="lmsg" class="muted small"></p></div>`;
+  const msg = t => $('#lmsg').textContent = t;
   $('#lf').onsubmit = async e => {
     e.preventDefault();
-    try { await store.signIn($('#em').value.trim()); $('#lmsg').textContent = 'Check your email for the sign-in link. You can close this tab.'; }
-    catch (err) { $('#lmsg').textContent = 'Could not send the link: ' + err.message; }
+    try { await store.signIn($('#em').value.trim(), $('#pw').value); location.reload(); }
+    catch (err) { msg(/confirm/i.test(err.message) ? 'Please click the confirmation link in your email first, then sign in here.' : 'Could not sign in: ' + err.message); }
+  };
+  $('#su').onclick = async () => {
+    if (!$('#lf').reportValidity()) return;
+    try {
+      const live = await store.signUp($('#em').value.trim(), $('#pw').value);
+      if (live) location.reload();
+      else msg('Account created. Check your email and click the confirmation link (if the page it opens shows an error, that is fine). Then come back here and press Sign in.');
+    } catch (err) { msg('Could not create the account: ' + err.message); }
   };
 }
 function renderNotMember() {

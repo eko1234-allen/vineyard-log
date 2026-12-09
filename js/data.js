@@ -13,14 +13,16 @@ function supabaseStore() {
     mode: 'cloud',
     async session() { return (await sb.auth.getSession()).data.session; },
     onAuth(cb) { sb.auth.onAuthStateChange((_e, s) => cb(s)); },
-    async signIn(email) {
-      chk(await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } }));
+    async signIn(email, password) { chk(await sb.auth.signInWithPassword({ email, password })); },
+    async signUp(email, password) {
+      const d = chk(await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } }));
+      return !!d.session; // false = confirmation email sent
     },
     async signOut() { await sb.auth.signOut(); },
     async me() {
       const s = await this.session(); if (!s) return null;
-      const m = chk(await sb.from('members').select('role').eq('email', s.user.email.toLowerCase()).maybeSingle());
-      return { email: s.user.email, role: m?.role || null };
+      const role = chk(await sb.rpc('claim_first_member'));
+      return { email: s.user.email, role: role || null };
     },
     async settings() { return chk(await sb.from('settings').select('*').eq('id', 1).maybeSingle()); },
     async saveSettings(s) { chk(await sb.from('settings').upsert({ ...s, id: 1 })); },
@@ -79,7 +81,7 @@ function demoStore() {
   const blobs = new Map();
   return {
     mode: 'demo',
-    async session() { return { user: { email: 'demo' } }; }, onAuth() {}, async signIn() {}, async signOut() {},
+    async session() { return { user: { email: 'demo' } }; }, onAuth() {}, async signIn() {}, async signUp() {}, async signOut() {},
     async me() { return { email: 'demo', role: 'editor' }; },
     async settings() { return db.settings; },
     async saveSettings(s) { db.settings = { ...db.settings, ...s }; save(); },

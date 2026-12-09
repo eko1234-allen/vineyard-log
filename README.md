@@ -24,11 +24,11 @@ visible only to signed-in people on the `members` list.
 
 ## Setup
 
-1. Create a Supabase project. In **SQL Editor**, run `supabase/schema.sql`, then add yourself:
-   `insert into members (email) values ('you@example.com');`
-2. In **Authentication > URL Configuration**, set the Site URL to the GitHub Pages address.
-3. Copy the Project URL and the anon/publishable key into `js/config.js`.
-4. Open the site, enter your email, click the link you receive.
+1. Create a Supabase project. In **SQL Editor**, run `supabase/schema.sql`.
+2. Copy the Project URL and the anon/publishable key into `js/config.js`.
+3. Open the site and press **Create account**. The first account becomes the owner.
+4. Optional: in **Authentication > URL Configuration**, set the Site URL to the GitHub Pages
+   address so confirmation emails link back to the app.
 
 Without keys in `js/config.js`, the app runs in demo mode (data stays in your browser).
 

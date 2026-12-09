@@ -20,6 +20,19 @@ language sql stable security definer set search_path = public as $$
                  where lower(email) = lower(auth.jwt()->>'email') and role = 'editor');
 $$;
 
+-- The very first person to sign in becomes the owner (editor) automatically.
+create or replace function public.claim_first_member() returns text
+language plpgsql security definer set search_path = public as $$
+declare e text := lower(auth.jwt()->>'email');
+begin
+  if e is null then return null; end if;
+  if not exists (select 1 from public.members) then
+    insert into public.members (email, role) values (e, 'editor');
+  end if;
+  return (select role from public.members where lower(email) = e);
+end $$;
+grant execute on function public.claim_first_member() to authenticated;
+
 -- Vineyard-wide settings (location stays here, behind login, not in the public code)
 create table if not exists public.settings (
   id int primary key default 1 check (id = 1),
@@ -123,7 +136,5 @@ create policy "vineyard editors add files" on storage.objects for insert to auth
 create policy "vineyard editors delete files" on storage.objects for delete to authenticated
   using (bucket_id = 'vineyard-files' and public.is_editor());
 
--- ===== Your details: edit these lines, then run =====
--- insert into public.members (email) values ('you@example.com') on conflict do nothing;
--- insert into public.settings (id, vineyard_name, lat, lon) values (1, 'Family Vineyard', 0, 0)
---   on conflict (id) do update set lat = excluded.lat, lon = excluded.lon;
+-- The first person to sign in becomes the owner. To add more people later:
+--   insert into public.members (email, role) values ('name@example.com', 'editor');  -- or 'viewer'
