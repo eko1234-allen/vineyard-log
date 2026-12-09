@@ -1,7 +1,8 @@
-import { store } from './data.js?v=2026121001';
-import { loadWeather, WMO } from './weather.js?v=2026121001';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121001';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre } from './protocols.js?v=2026121001';
+import { store } from './data.js?v=2026121002';
+import { loadWeather, WMO } from './weather.js?v=2026121002';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121002';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121002';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121002';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -114,7 +115,7 @@ function route() {
   const page = (location.hash || '#today').slice(1);
   document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   S.charts.forEach(c => c.destroy()); S.charts = [];
-  ({ today: renderToday, log: renderLog, measure: renderMeasure, blocks: renderBlocks, data: renderData }[page] || renderToday)();
+  ({ today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, blocks: renderBlocks, data: renderData }[page] || renderToday)();
 }
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';
@@ -124,9 +125,9 @@ function renderToday() {
   const W = S.weather;
   const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
   if (!W) {
-    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + measureNowCard();
+    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
     $('#quick')?.addEventListener('click', () => openEditor());
-    bindSheetButtons(main);
+    bindSheetButtons(main); photosCard();
     return;
   }
   const G = guidance(W, S.blocks, W.todayStr);
@@ -154,11 +155,12 @@ function renderToday() {
       <div class="stat"><div class="v">${esc(STAGE_NAME[G.calendarStage])}</div><div class="muted small">Typical stage for this date</div></div>
     </div></section>
     ${blockStatusCard(G)}
+    <section class="card" id="photos"></section>
     ${measureNowCard()}
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
   $('#quick')?.addEventListener('click', () => openEditor());
-  bindSheetButtons(main);
+  bindSheetButtons(main); photosCard();
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
 }
 function blockStatusCard(G) {
@@ -316,6 +318,23 @@ const blockStageNow = b => b.stage_override || calendarStage();
 const sheetBtn = (p, bid) => `<button type="button" class="btn small sheetbtn" data-p="${esc(p.id)}" data-b="${esc(bid || '')}">${esc(p.name)}</button>`;
 function bindSheetButtons(el) { el.querySelectorAll('.sheetbtn').forEach(b => b.onclick = () => canEdit() ? openSheet(PROTOCOL[b.dataset.p], b.dataset.b || null) : toast('Only editors can add measurements')); }
 
+async function photosCard() {
+  const el = $('#photos'); if (!el) return;
+  const since = new Date(Date.now() - 130 * 864e5).toISOString().slice(0, 10);
+  const done = await store.records({ kind: 'photo', from: since, limit: 1000 }).catch(() => []);
+  const list = photosDue(S.blocks, blockStageNow, b => leafYear(b.planted_year), done);
+  const todo = list.filter(p => !p.done), got = list.length - todo.length;
+  if (!$('#photos')) return;
+  el.innerHTML = `<h3 style="margin-bottom:4px">Photos to take</h3><p class="muted small" style="margin-top:0">${list.length ? `${got} of ${list.length} done for this time of year.` : 'Nothing due right now.'} Tap one to take it; it's saved to the log and checked off.</p>
+    <div class="phlist">${list.map((p, i) => `<button type="button" class="ph${p.done ? ' done' : ''}" data-i="${i}" title="${esc(p.why)}"><span class="ck" aria-hidden="true">${p.done ? '✓' : ''}</span><span style="flex:1"><b>${esc(p.title)}</b>${p.block ? ` <span class="muted">· ${esc(p.block.name)}</span>` : ''}<div class="muted small">${esc(p.why)}</div></span></button>`).join('')}</div>
+    <details class="small" style="margin-top:10px"><summary>Also photograph anytime</summary><ul style="margin:6px 0 0;padding-left:18px">${PHOTO_ANYTIME.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
+  el.querySelectorAll('.ph').forEach(btn => btn.onclick = () => {
+    if (!canEdit()) return toast('Only editors can add photos');
+    const p = list[btn.dataset.i];
+    openEditor({ kind: 'photo', block_id: p.block?.id || null, title: p.title + (p.block ? ' – ' + p.block.name : ''), tags: ['photo-list', p.id] });
+  });
+}
+
 function measureNowCard(limit = 5) {
   const rows = S.blocks.map(b => ({ b, list: suggestFor(b, blockStageNow(b), leafYear(b.planted_year)) })).filter(x => x.list.length);
   if (!rows.length) return '';
@@ -354,6 +373,8 @@ function openSheet(p, blockId, r = null) {
       <input id="v${i}" data-i="${i}" inputmode="decimal" autocomplete="off" value="${esc(prev[x.metric] || '')}" placeholder="${x.multi ? 'one or more readings' : ''}">
       ${x.hint ? `<div class="muted small">${esc(x.hint)}</div>` : ''}<div class="muted small stat-out" id="o${i}"></div></div>`).join('')}</div>
     <div id="derived" class="muted small"></div>
+    ${p.spot ? `<label>Where (for the disease and pest map)</label><p class="muted small" style="margin:0 0 6px">Tap the map where you scouted, or use your phone's location. Leave it empty to count the whole block.</p>
+      <div id="spotmap" class="spotmap"></div><div class="row" style="margin-top:6px"><button type="button" class="btn small" id="gps">Use my location</button><button type="button" class="btn small" id="clrspot">Clear spot</button><span class="muted small" id="spottxt"></span></div>` : ''}
     <label for="sn">Notes (sample spots, method, lab name, depth)</label><textarea id="sn">${esc(r?.body || '')}</textarea>
     <p id="smsg" class="muted small"></p></div>
     <div class="df"><button class="btn primary" id="ssave">Save</button></div></form>`;
@@ -375,16 +396,47 @@ function openSheet(p, blockId, r = null) {
     return [...out, ...der];
   };
   $('#sf', dlg).oninput = collect; collect();
+  let spot = r?.lat != null ? [r.lat, r.lon] : null;
+  if (p.spot && window.L) {
+    const L = window.L, b0 = S.blocks.find(b => b.id === bid);
+    const center = b0?.polygon?.length ? polyCenter(b0.polygon) : S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8];
+    const sm = L.map($('#spotmap', dlg)).setView(spot || center, 18);
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19 }).addTo(sm);
+    S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .1, interactive: false }).addTo(sm));
+    let mk = null;
+    const setSpot = ll => {
+      spot = ll; mk?.remove(); mk = ll ? L.circleMarker(ll, { radius: 9, color: '#fff', weight: 2, fillColor: '#c2621b', fillOpacity: 1 }).addTo(sm) : null;
+      $('#spottxt', dlg).textContent = ll ? 'Spot set' : 'No spot: counts for the whole block';
+      if (ll) { const inB = S.blocks.find(b => b.polygon?.length > 2 && inPoly(ll, b.polygon)); if (inB) $('#sb', dlg).value = inB.id; }
+    };
+    setSpot(spot);
+    sm.on('click', e => setSpot([+e.latlng.lat.toFixed(7), +e.latlng.lng.toFixed(7)]));
+    $('#clrspot', dlg).onclick = () => setSpot(null);
+    $('#gps', dlg).onclick = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(
+      pos => { const ll = [+pos.coords.latitude.toFixed(7), +pos.coords.longitude.toFixed(7)]; setSpot(ll); sm.setView(ll, 19); },
+      () => toast('Could not get your location. Tap the map instead.'), { enableHighAccuracy: true, timeout: 15000 }) : toast('This browser has no location. Tap the map instead.');
+    setTimeout(() => sm.invalidateSize(), 50);
+  }
   $('#sf', dlg).onsubmit = async e => {
     e.preventDefault();
     const measurements = collect();
     if (!measurements.length) { $('#smsg', dlg).textContent = 'Type at least one number.'; return; }
     const rec = { ...(r?.id ? { id: r.id } : {}), kind: 'measure', title: p.name, record_date: $('#sd', dlg).value, block_id: $('#sb', dlg).value || null,
-      body: $('#sn', dlg).value.trim() || null, tags: r?.tags?.length ? r.tags : [p.cat], measurements };
+      body: $('#sn', dlg).value.trim() || null, tags: r?.tags?.length ? r.tags : [p.cat], measurements, ...(p.spot ? { lat: spot?.[0] ?? null, lon: spot?.[1] ?? null } : {}) };
     $('#ssave', dlg).disabled = true;
-    try { await store.saveRecord(rec, null); dlg.close(); toast('Saved ' + measurements.length + ' measurement' + (measurements.length > 1 ? 's' : '')); route(); }
+    try { const sv = await store.saveRecord(rec, null); dlg.close(); toast(sv?._noSpot ? 'Saved, but the map spot needs the database update first' : 'Saved ' + measurements.length + ' measurement' + (measurements.length > 1 ? 's' : ''), sv?._noSpot ? 5000 : 2600); route(); }
     catch (err) { $('#smsg', dlg).textContent = 'Could not save: ' + err.message; $('#ssave', dlg).disabled = false; }
   };
+}
+
+const polyCenter = pts => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+function inPoly([y, x], pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [yi, xi] = pts[i], [yj, xj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 // ---------- BLOCKS
@@ -423,6 +475,136 @@ function renderBlocks() {
   $('#newb')?.addEventListener('click', () => startDraw({}));
   $('#sett')?.addEventListener('click', openSettings);
 }
+
+// ---------- SCOUT MAP: photo reports from the field build a disease and pest pressure heatmap
+const SIGHTINGS = [
+  ['Powdery mildew', 'disease'], ['Botrytis bunch rot', 'disease'], ['Sour rot', 'disease'], ['Downy mildew', 'disease'], ['Phomopsis', 'disease'],
+  ['Leafroll or red blotch symptoms', 'disease'], ["Pierce's disease", 'disease'], ['Trunk disease or dieback', 'disease'],
+  ['Leafhoppers', 'pest'], ['Spider mites', 'pest'], ['Mealybugs', 'pest'], ['Moths or larvae', 'pest'], ['Sharpshooters', 'pest'],
+  ['Birds or wildlife damage', 'pest'], ['Frost, hail or sunburn damage', 'damage'], ['Water stress (wilting)', 'damage'], ['Nutrient symptoms (yellowing)', 'damage'], ['Other', 'other'],
+];
+const SEVERITY = [['Light', 15, 'A few leaves or clusters'], ['Moderate', 45, 'Easy to find on many vines'], ['Heavy', 85, 'On most vines here']];
+const REPORT = 'Field report: ';
+const sat = L => L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagery © Esri' });
+const homeView = () => { const all = S.blocks.flatMap(b => b.polygon || []); return all.length ? { bounds: all } : { center: S.settings?.lat != null ? [S.settings.lat, S.settings.lon] : [38.5, -122.8] }; };
+
+async function loadHeat() {
+  if (window.L?.heatLayer) return;
+  await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js'; s.onload = ok; s.onerror = bad; document.head.append(s); });
+}
+
+function renderScout() {
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Scout map</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="rep">Report what I see</button>' : ''}</div>
+  <p class="muted" style="margin-top:0">Walking the rows and see mildew, rot, mites or damage? Tap <b>Report what I see</b>, take a photo, and it lands on this map where you're standing. Over time the heat shows where pressure keeps showing up.</p>
+  <div class="grid2"><div><div id="smap" class="smap"></div></div><div class="stack">
+    <section class="card"><div class="f2"><div><label for="hm" style="margin-top:0">What</label><select id="hm"><option value="">Everything</option></select></div>
+      <div><label for="hp" style="margin-top:0">When</label><select id="hp"><option value="30">Last 30 days</option><option value="season" selected>This year</option><option value="365">Last 12 months</option><option value="all">All years</option></select></div></div>
+      <div class="legend small"><span><i style="background:#3d6b35"></i>Light</span><span><i style="background:#c2621b"></i>Moderate</span><span><i style="background:#9b2335"></i>Heavy</span></div>
+      <p class="muted small" id="hmsg" style="margin-bottom:0">Loading…</p></section>
+    <section class="card"><h3>Latest reports</h3><div class="reclist" id="slist"><p class="muted small">Loading…</p></div></section>
+  </div></div>`;
+  $('#rep')?.addEventListener('click', () => openReport());
+  const L = window.L; if (!L) { $('#smap').innerHTML = '<p class="muted" style="padding:16px">The map could not load. Check your connection.</p>'; return; }
+  const m = L.map('smap'); sat(L).addTo(m);
+  const hv = homeView(); hv.bounds ? m.fitBounds(hv.bounds, { padding: [30, 30], maxZoom: 19 }) : m.setView(hv.center, 17);
+  S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fill: false, interactive: false }).addTo(m));
+  setupHeat(m);
+}
+
+async function setupHeat(m) {
+  const [ms, spots, recs] = await Promise.all([store.measurements(), store.spots(), store.records({ kind: 'photo', tag: 'scouting', limit: 500 }).catch(() => [])]);
+  const isPest = x => x.metric.startsWith(REPORT) || (PEST_METRICS.includes(x.metric) && !/^Powdery mildew risk/.test(x.metric));
+  const pest = ms.filter(isPest);
+  const label = x => x.startsWith(REPORT) ? x.slice(REPORT.length) : x;
+  const sel = $('#hm'); if (!sel) return;
+  sel.innerHTML += [...new Set(pest.map(x => label(x.metric)))].sort().map(x => `<option>${esc(x)}</option>`).join('');
+  const where = Object.fromEntries(spots.map(x => [x.id, [x.lat, x.lon]]));
+  const recById = Object.fromEntries(recs.map(r => [r.id, r]));
+  const sl = $('#slist');
+  if (sl) { const top = recs.slice(0, 6); sl.innerHTML = top.length ? top.map(recRow).join('') : '<p class="muted small">No photo reports yet.</p>'; bindRecRows(sl, top); }
+  let heat = null, dots = null;
+  const draw = async () => {
+    heat?.remove(); dots?.remove(); heat = dots = null;
+    const period = $('#hp').value, today = todayStr();
+    const from = period === 'all' ? '0000' : period === 'season' ? today.slice(0, 4) + '-01-01' : new Date(Date.now() - Number(period) * 864e5).toISOString().slice(0, 10);
+    const rows = pest.filter(x => (!sel.value || label(x.metric) === sel.value) && x.measured_on >= from);
+    const pts = {};
+    rows.forEach(x => {
+      const b = S.blocks.find(y => y.id === x.block_id);
+      const ll = where[x.record_id] || (b?.polygon?.length ? polyCenter(b.polygon) : null); if (!ll) return;
+      const p = (pts[x.record_id] ||= { id: x.record_id, ll, w: 0, items: [], date: x.measured_on, spot: !!where[x.record_id] });
+      p.w = Math.max(p.w, pressure(x)); if (Number(x.value) > 0) p.items.push(`${label(x.metric)}: ${fmtNum(x.value)} ${x.unit || ''}`);
+    });
+    const list = Object.values(pts);
+    $('#hmsg').textContent = list.length ? `${list.length} ${list.length === 1 ? 'report' : 'reports'} on the map. Tap a dot to see it.${list.some(p => !p.spot) ? ' Dashed dots had no location, so they sit in the middle of their block.' : ''}`
+      : 'Nothing reported for this choice yet. Tap “Report what I see” in the field, or fill in a scouting sheet on the Measure page.';
+    if (!list.length) return;
+    const L = window.L;
+    try { await loadHeat(); heat = L.heatLayer(list.map(p => [...p.ll, Math.max(.08, p.w)]), { radius: 45, blur: 35, maxZoom: 18, max: 1, minOpacity: .3, gradient: { .15: '#3d6b35', .45: '#c9a227', .7: '#c2621b', .95: '#9b2335' } }).addTo(m); } catch {}
+    dots = L.layerGroup(list.map(p => {
+      const d = L.circleMarker(p.ll, { radius: 7, color: '#fff', weight: 2, fillColor: p.w >= .6 ? '#9b2335' : p.w >= .3 ? '#c2621b' : '#3d6b35', fillOpacity: .95, dashArray: p.spot ? null : '2 3' });
+      const r = recById[p.id];
+      const el = document.createElement('div');
+      el.innerHTML = `<b>${esc(fmtDate(p.date))}</b><br>${p.items.length ? p.items.map(esc).join('<br>') : 'Nothing found'}${r ? '<br><button class="btn small" style="margin-top:6px">Open photo</button>' : ''}`;
+      el.querySelector('button')?.addEventListener('click', () => openRecord(r));
+      return d.bindPopup(el);
+    })).addTo(m);
+  };
+  ['#hm', '#hp'].forEach(x => $(x).onchange = draw);
+  draw();
+}
+
+function openReport() {
+  let spot = null;
+  dlg.innerHTML = `<form id="rf" method="dialog"><div class="dh"><h3 style="flex:1">Report what I see</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
+    <label for="rph" style="margin-top:0">1. Take a photo</label><input type="file" id="rph" accept="image/*" capture="environment">
+    <label for="rw">2. What is it?</label><select id="rw" required><option value="">Choose…</option>${SIGHTINGS.map(([n]) => `<option>${esc(n)}</option>`).join('')}</select>
+    <label>3. How bad?</label><div class="sev">${SEVERITY.map(([n, v, d], i) => `<label class="sevopt"><input type="radio" name="sev" value="${v}"${i === 0 ? ' checked' : ''}><b>${esc(n)}</b><span class="muted small">${esc(d)}</span></label>`).join('')}</div>
+    <label>4. Where</label><div class="muted small" id="spottxt">Finding your location…</div><div id="spotmap" class="spotmap" style="margin-top:6px"></div>
+    <p class="muted small" style="margin:4px 0 0">Tap the map to move the spot if it's off.</p>
+    <label for="rb">Block</label><select id="rb"><option value="">Not in a block</option>${S.blocks.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>
+    <label for="rn">Notes (optional)</label><textarea id="rn" rows="2" placeholder="e.g. row 12, on the west side of the clusters"></textarea>
+    <p id="rmsg" class="muted small"></p></div>
+    <div class="df"><button class="btn primary" id="rsave">Save report</button></div></form>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  const L = window.L;
+  let sm = null, mk = null;
+  const setSpot = (ll, how) => {
+    spot = ll; mk?.remove(); if (!sm || !ll) return;
+    mk = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 2, fillColor: '#c2621b', fillOpacity: 1 }).addTo(sm);
+    $('#spottxt', dlg).textContent = how;
+    const inB = S.blocks.find(b => b.polygon?.length > 2 && inPoly(ll, b.polygon)); $('#rb', dlg).value = inB ? inB.id : '';
+  };
+  if (L) {
+    sm = L.map($('#spotmap', dlg)); sat(L).addTo(sm);
+    const hv = homeView(); hv.bounds ? sm.fitBounds(hv.bounds, { padding: [10, 10], maxZoom: 19 }) : sm.setView(hv.center, 17);
+    S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .08, interactive: false }).addTo(sm));
+    sm.on('click', e => setSpot([+e.latlng.lat.toFixed(7), +e.latlng.lng.toFixed(7)], 'Spot set on the map.'));
+    setTimeout(() => sm.invalidateSize(), 50);
+  }
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(pos => {
+    const ll = [+pos.coords.latitude.toFixed(7), +pos.coords.longitude.toFixed(7)];
+    setSpot(ll, `Using your location (within about ${Math.round(pos.coords.accuracy * 3.28)} ft).`); sm?.setView(ll, 19);
+  }, () => $('#spottxt', dlg).textContent = 'Could not get your location. Tap the map where you are.', { enableHighAccuracy: true, timeout: 20000 });
+  else $('#spottxt', dlg).textContent = 'Tap the map where you are.';
+  $('#rf', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const what = $('#rw', dlg).value; if (!what) { $('#rmsg', dlg).textContent = 'Choose what you saw.'; return; }
+    const sev = Number(dlg.querySelector('input[name=sev]:checked').value), sevName = SEVERITY.find(x => x[1] === sev)[0];
+    const file = $('#rph', dlg).files[0];
+    const kind = SIGHTINGS.find(x => x[0] === what)[1];
+    const rec = { kind: 'photo', record_date: todayStr(), block_id: $('#rb', dlg).value || null, title: `Scouting: ${what} (${sevName.toLowerCase()})`,
+      body: $('#rn', dlg).value.trim() || null, tags: ['scouting', kind], lat: spot?.[0] ?? null, lon: spot?.[1] ?? null,
+      measurements: [{ metric: REPORT + what, value: sev, unit: '% (estimated)', category: 'pests', note: sevName }] };
+    $('#rsave', dlg).disabled = true;
+    try {
+      const sv = await store.saveRecord(rec, file || null, x => $('#rmsg', dlg).textContent = x);
+      dlg.close(); toast(sv?._noSpot ? 'Saved, but the map spot needs the database update first' : 'Report saved', sv?._noSpot ? 5000 : 2600); route();
+    } catch (err) { $('#rmsg', dlg).textContent = 'Could not save: ' + err.message; $('#rsave', dlg).disabled = false; }
+  };
+}
+
 function startDraw(block) {
   const L = window.L; dlg.open && dlg.close();
   drawing = { pts: [], line: L.polyline([], { color: '#e1b75a', weight: 3 }).addTo(map), marks: [] };

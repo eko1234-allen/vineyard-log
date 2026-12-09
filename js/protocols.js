@@ -160,20 +160,20 @@ export const PROTOCOLS = [
     ] },
 
   // ---------------- Pests and disease
-  { id: 'disease_scout', cat: 'pests', name: 'Disease scouting', when: GREEN, every: 'Weekly in season',
-    method: 'Walk a set route; check 10 leaves and 10 clusters at each of 10 stops per block. Incidence = % with any symptom; severity = % of area affected.',
+  { id: 'disease_scout', cat: 'pests', spot: true, name: 'Disease scouting', when: GREEN, every: 'Weekly in season',
+    method: 'Walk a set route; check 10 leaves and 10 clusters at each stop. Log one sheet per stop with its map spot to build the pressure heatmap, or one sheet per block. Incidence = % with any symptom; severity = % of area affected.',
     fields: [
       f('Powdery mildew on leaves', '% incidence'), f('Powdery mildew on clusters', '% incidence'), f('Powdery mildew severity', '%'),
       f('Botrytis bunch rot', '% incidence'), f('Sour rot', '% incidence'), f('Downy mildew', '% incidence'), f('Phomopsis', '% incidence'),
       f('Powdery mildew risk index', '0–100', 'Gubler-Thomas; Today page estimates it'),
     ] },
-  { id: 'virus_trunk', cat: 'pests', name: 'Virus and trunk disease survey', when: ['veraison', 'harvest', 'postharvest'], every: 'Every fall, vine by vine',
+  { id: 'virus_trunk', cat: 'pests', spot: true, name: 'Virus and trunk disease survey', when: ['veraison', 'harvest', 'postharvest'], every: 'Every fall, vine by vine',
     method: 'Red cultivars show leafroll and red blotch best after veraison. Mark vines and record row and vine in the notes.',
     fields: [
       f('Leafroll-symptom vines', 'vines'), f('Red blotch-symptom vines', 'vines'), f("Pierce's disease vines", 'vines'),
       f('Trunk disease vines', 'vines', 'Eutypa, Botryosphaeria, Esca dieback'), f('Vines removed or replanted', 'vines'),
     ] },
-  { id: 'insect_scout', cat: 'pests', name: 'Insect and mite scouting', when: GREEN, every: 'Every 1–2 weeks in season',
+  { id: 'insect_scout', cat: 'pests', spot: true, name: 'Insect and mite scouting', when: GREEN, every: 'Every 1–2 weeks in season',
     method: 'Leaf counts on 20+ leaves per block; trap counts weekly.',
     fields: [
       f('Leafhopper nymphs', 'per leaf', '', M), f('Spider mites', 'per leaf', '', M), f('Mealybug-infested vines', '%'),
@@ -208,4 +208,13 @@ export function parseReadings(s) {
 export function suggestFor(block, stage, leaf) {
   if (block.status && block.status !== 'active') return PROTOCOLS.filter(p => ['soil_test', 'soil_physical', 'floor'].includes(p.id));
   return PROTOCOLS.filter(p => p.when.includes(stage) && (!p.minLeaf || !leaf || leaf >= p.minLeaf) && (!p.maxLeaf || !leaf || leaf <= p.maxLeaf));
+}
+
+// Disease and pest pressure: how strongly each scouting value shows on the heatmap (0 to 1).
+export const PEST_METRICS = PROTOCOLS.filter(p => p.cat === 'pests').flatMap(p => p.fields.map(x => x.metric));
+export function pressure(m) {
+  const v = Number(m.value), u = m.unit || '';
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  const k = /%|0–100/.test(u) ? 100 : u === 'vines' ? 10 : u === 'per leaf' ? 5 : u === 'per trap' ? 20 : 100;
+  return Math.min(1, v / k);
 }
