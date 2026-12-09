@@ -23,8 +23,22 @@ export function basemaps(L, settings) {
   const k = mapKeys(settings), out = [];
   if (k.drone) out.push({ id: 'drone', name: 'Drone photo', make: () => L.tileLayer(k.drone, { maxZoom: 24, maxNativeZoom: Number(k.droneMaxZoom) || 22, attribution: 'Drone imagery' }) });
   if (k.google) out.push({ id: 'google', name: 'Google satellite', make: () => {
-    const lyr = L.tileLayer('', { maxZoom: 22, maxNativeZoom: 21, attribution: 'Imagery © Google' });
-    googleTiles(k.google).then(s => lyr.setUrl(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(s)}&key=${encodeURIComponent(k.google)}`))
+    const lyr = L.tileLayer('', { maxZoom: 22, maxNativeZoom: 21 });
+    // Google requires its logo and the imagery credits for the area in view.
+    let session = null, last = '';
+    const credit = async () => {
+      const m = lyr._map; if (!m || !session) return;
+      const b = m.getBounds(), q = new URLSearchParams({ session, key: k.google, zoom: String(Math.min(21, Math.round(m.getZoom()))),
+        north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() });
+      try {
+        const j = await (await fetch('https://tile.googleapis.com/tile/v1/viewport?' + q)).json();
+        const txt = '<img src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5_hdpi.png" alt="Google" style="height:14px;vertical-align:-3px;background:#0006;padding:1px 3px;border-radius:3px"> ' + (j.copyright || 'Imagery © Google');
+        if (txt !== last) { m.attributionControl.removeAttribution(last); m.attributionControl.addAttribution(txt); last = txt; }
+      } catch {}
+    };
+    lyr.on('add', () => { lyr._map.on('moveend', credit); credit(); });
+    lyr.on('remove', e => { e.target._map?.off('moveend', credit); if (last) e.target._map?.attributionControl.removeAttribution(last); last = ''; });
+    googleTiles(k.google).then(s => { session = s; lyr.setUrl(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(s)}&key=${encodeURIComponent(k.google)}`); credit(); })
       .catch(e => lyr.fire('keyerror', { message: e.message }));
     return lyr;
   } });

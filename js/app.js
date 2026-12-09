@@ -1,9 +1,9 @@
-import { store } from './data.js?v=2026121005';
-import { loadWeather, WMO } from './weather.js?v=2026121005';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121005';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121005';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121005';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121005';
+import { store } from './data.js?v=2026121006';
+import { loadWeather, WMO } from './weather.js?v=2026121006';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121006';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121006';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121006';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121006';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
