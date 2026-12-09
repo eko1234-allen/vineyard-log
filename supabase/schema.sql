@@ -107,6 +107,9 @@ alter table public.measurements add column if not exists n int;            -- ho
 alter table public.measurements add column if not exists sd numeric;       -- standard deviation of those readings
 alter table public.measurements add column if not exists category text;    -- soil, nutrition, water, canopy, fruit...
 alter table public.measurements add column if not exists note text;        -- raw readings, or 'calculated'
+-- Map spot for a log entry (disease scouting heatmap, photo locations)
+alter table public.records add column if not exists lat double precision;
+alter table public.records add column if not exists lon double precision;
 create index if not exists measurements_block_idx on public.measurements (block_id, metric, measured_on);
 
 -- Daily weather saved by the app each time it loads, so history builds up over the years

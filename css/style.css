@@ -106,7 +106,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters input[type=search]{grid-column:1/-1}}
 @media(max-width:600px){
   nav.tabs{position:fixed;bottom:0;left:0;right:0;justify-content:space-around;background:var(--vine-deep);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30}
-  nav.tabs a{font-size:14px;padding:10px 12px}
+  nav.tabs a{font-size:14px;padding:10px 8px}
   #userBox{display:none}
   .f2{grid-template-columns:minmax(0,1fr)}
   .mrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px}.mrow .unit{display:none}
@@ -121,3 +121,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .sfield label{margin-top:8px}
 #derived{margin-top:10px}
 .scroll{overflow-x:auto}
+.spotmap{height:240px;z-index:1;border-radius:12px;border:1px solid var(--line)}
+.smap{height:min(70vh,620px);z-index:1;border-radius:14px;border:1px solid var(--line)}
+.legend{display:flex;gap:14px;margin-top:12px}.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.sev{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sevopt{display:flex;flex-direction:column;gap:2px;margin:0;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-weight:400}
+.sevopt input{width:auto;min-height:0;margin:0 0 4px}
+.sevopt:has(input:checked){border-color:var(--vine);background:var(--bg)}
+.phlist{display:flex;flex-direction:column;gap:6px}
+.ph{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit;font:inherit;cursor:pointer}
+.ph:hover{border-color:var(--vine)}
+.ph .ck{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;margin-top:1px}
+.ph.done{opacity:.6}.ph.done .ck{background:var(--vine);border-color:var(--vine);color:#fff}

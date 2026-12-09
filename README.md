@@ -14,6 +14,11 @@ adjusting to each block's growth stage and vine age as the vineyard matures.
   crop estimates, brix/pH/TA, disease and pest scouting, cover crop). Several readings in one box are averaged and
   their spread kept. Today suggests the sheets that fit each block's growth stage and vine age. Sheets live in
   `js/protocols.js`; add a line there to add a measurement.
+- **Scout map**: in the field, *Report what I see* takes a photo, records what it is and how bad, and pins it
+  where you stand (phone location). The map turns those reports, plus scouting sheets, into a disease and pest
+  pressure heatmap, filterable by problem and time.
+- **Photos to take** (Today): a checklist of photos that keep the record complete for each block's stage and
+  vine age; it checks itself off when the photo is saved. The list lives in `js/photos.js`.
 - **Blocks**: satellite map; draw a block's outline and its acreage is calculated; variety, clone,
   rootstock, planting year, spacing (vine count estimate), status, observed growth stage.
 - **Data**: GDD, temperature, monthly rainfall, any logged measurement by block over time, yield per acre.
