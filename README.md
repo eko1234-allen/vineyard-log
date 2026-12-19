@@ -60,3 +60,11 @@ restore it from the Supabase dashboard. Large video libraries will need the paid
 ## Tuning the guidance
 
 Thresholds (frost, heat, heavy rain, wind) are at the top of `js/guide.js`.
+
+## Install as an app
+
+The site is an installable web app (`manifest.webmanifest`, `sw.js`, `icons/`). The Today page shows an
+"Use Vineyard Log as an app" card: Chrome and Edge get an Install button; on iPhone or iPad it's Share, then
+Add to Home Screen; on a Mac in Safari it's File, then Add to Dock. The service worker always asks the network
+first, so new releases show up right away; it only falls back to the saved copy when offline. When you add a
+new file under `js/`, add it to `SHELL` in `sw.js` and bump `CACHE` there along with the `?v=` numbers.

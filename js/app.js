@@ -1,9 +1,10 @@
-import { store } from './data.js?v=2026121006';
-import { loadWeather, WMO } from './weather.js?v=2026121006';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121006';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121006';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121006';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121006';
+import { store } from './data.js?v=2026121901';
+import { loadWeather, WMO } from './weather.js?v=2026121901';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121901';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121901';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121901';
+import { registerApp, fill as installCard } from './install.js?v=2026121901';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121901';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -14,6 +15,7 @@ const fmtDate = s => s ? parseDay(s).toLocaleDateString(undefined, { month: 'sho
 const dow = s => parseDay(s).toLocaleDateString(undefined, { weekday: 'short' });
 const fmtSize = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const main = $('#main'), dlg = $('#dlg');
+registerApp();
 function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); }
 const PALETTE = ['#9b2335', '#c9a227', '#3d6b35', '#2d6a9f', '#8a4fa3', '#c2621b'];
 
@@ -126,16 +128,16 @@ function renderToday() {
   const W = S.weather;
   const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
   if (!W) {
-    main.innerHTML = demoBanner() + head + `<div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
+    main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
     $('#quick')?.addEventListener('click', () => openEditor());
-    bindSheetButtons(main); photosCard();
+    bindSheetButtons(main); photosCard(); installCard();
     return;
   }
   const G = guidance(W, S.blocks, W.todayStr);
   const alertDays = new Set(G.alerts.filter(a => a.level === 'high' || a.level === 'watch').flatMap(a => a.days));
   const fc = W.daily.filter(d => d.date >= W.todayStr);
   const c = W.current || {};
-  main.innerHTML = demoBanner() + head + `<div class="grid2"><div class="stack">
+  main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="grid2"><div class="stack">
     <section class="card"><div class="now"><div class="temp">${Math.round(c.temperature_2m ?? fc[0]?.tmax)}°F</div>
       <div><div style="font-weight:650">${esc(WMO[c.weather_code] || '')}</div><div class="muted small">Humidity ${esc(c.relative_humidity_2m ?? '–')}% · Wind ${Math.round(c.wind_speed_10m ?? 0)} mph · Updated ${W.fetchedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div></div>
       <div class="forecast" aria-label="10-day forecast">${fc.map(d => `<div class="day${alertDays.has(d.date) ? ' alert' : ''}">
@@ -161,7 +163,7 @@ function renderToday() {
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
   $('#quick')?.addEventListener('click', () => openEditor());
-  bindSheetButtons(main); photosCard();
+  bindSheetButtons(main); photosCard(); installCard();
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
 }
 function blockStatusCard(G) {
