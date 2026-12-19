@@ -1,0 +1,21 @@
+{
+  "name": "Vineyard Log",
+  "short_name": "Vineyard",
+  "description": "The vineyard's field book: weather and what it means for the vines, log entries, measurements, scouting and block maps.",
+  "id": "./",
+  "start_url": "./#today",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f4ec",
+  "theme_color": "#284a22",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Log", "url": "./#log" },
+    { "name": "Measure", "url": "./#measure" },
+    { "name": "Scout", "url": "./#scout" }
+  ]
+}
