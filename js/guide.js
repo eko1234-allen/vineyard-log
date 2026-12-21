@@ -49,23 +49,58 @@ export function ageLabel(leaf) {
 }
 export const gdd = (tmax, tmin) => (tmax == null || tmin == null) ? 0 : Math.max(0, (tmax + tmin) / 2 - T.gddBase);
 
-// Simplified Gubler-Thomas powdery mildew index from hourly temperatures.
-export function mildewIndex(hourly) {
+// Gubler-Thomas powdery mildew risk index (UC Davis / UC IPM), from hourly
+// temperatures. Rules, applied day by day:
+//  - A "mildew day" has at least 6 hours in a row between 70 and 85°F.
+//  - Onset: the index starts at 0. Each mildew day adds 20; a day without one
+//    drops it back to 0. After 3 mildew days in a row (index 60) the epidemic
+//    phase starts.
+//  - Epidemic phase: a mildew day adds 20, any other day takes away 10, and a
+//    day that reaches 95°F takes away another 10. The index stays in 0-100.
+// The forecast only gives us the last 14 days of hourly weather, so the count
+// starts 14 days back rather than at budbreak. That is enough to reach any
+// value, since the index can climb from 0 to 100 in 5 days.
+export const MILDEW_LEVELS = {
+  low: { name: 'Low', range: '0-30', tag: 'info',
+    means: 'The mildew fungus is around but reproduces slowly in this weather.',
+    todo: 'A longer spray interval is reasonable: the longest interval on the label (for sulfur, about every 14 to 21 days).' },
+  moderate: { name: 'Moderate', range: '40-50', tag: 'watch',
+    means: 'The fungus can make a new generation about every 15 days.',
+    todo: 'Keep a normal spray interval (for sulfur, about every 10 to 14 days) and check leaf undersides and clusters when you walk the rows.' },
+  high: { name: 'High', range: '60-100', tag: 'high',
+    means: 'Weather is ideal for mildew: the fungus can make a new generation about every 5 days.',
+    todo: 'Use the shortest spray interval on the label (for sulfur, about every 7 days) and scout the rows this week.' },
+};
+export const mildewLevel = i => i >= 60 ? 'high' : i >= 40 ? 'moderate' : 'low';
+
+export function mildewRisk(hourly, todayStr) {
   const days = {};
   (hourly?.time || []).forEach((t, i) => {
     const temp = hourly.temperature_2m[i]; if (temp == null) return;
-    const d = (days[t.slice(0, 10)] ||= { good: 0, hot: false });
-    if (temp >= 70 && temp <= 85) d.good++;
-    if (temp > 95) d.hot = true;
+    const d = (days[t.slice(0, 10)] ||= { run: 0, best: 0, hot: false, n: 0 });
+    d.n++;
+    d.run = temp >= 70 && temp <= 85 ? d.run + 1 : 0;
+    d.best = Math.max(d.best, d.run);
+    if (temp >= 95) d.hot = true;
   });
-  let idx = 0, streak = 0, started = false;
-  for (const k of Object.keys(days).sort()) {
-    const good = days[k].good >= 6;
-    if (!started) { streak = good ? streak + 1 : 0; if (streak >= 3) { started = true; idx = 60; } continue; }
-    idx += good ? 20 : -10; if (days[k].hot) idx -= 10;
-    idx = Math.max(0, Math.min(100, idx));
-  }
-  return idx;
+  let idx = 0, streak = 0, epidemic = false;
+  const series = Object.keys(days).sort().filter(k => days[k].n >= 20).map(date => {
+    const d = days[date], good = d.best >= 6;
+    if (!epidemic) {
+      streak = good ? streak + 1 : 0;
+      idx = streak * 20;
+      if (streak >= 3) epidemic = true;
+    } else {
+      idx += good ? 20 : -10;
+      if (d.hot) idx -= 10;
+      idx = Math.max(0, Math.min(100, idx));
+    }
+    return { date, index: idx, mildewDay: good, hot: d.hot, hours: d.best, forecast: date > todayStr };
+  });
+  const now = series.filter(x => x.date <= todayStr).at(-1) || { index: 0 };
+  const ahead = series.filter(x => x.forecast).slice(0, 7);
+  const peak = ahead.reduce((m, x) => x.index > m.index ? x : m, { index: -1 });
+  return { index: now.index, level: mildewLevel(now.index), series, peak: peak.index >= 0 ? peak : null };
 }
 
 const A = (level, title, detail, days = []) => ({ level, title, detail, days });
@@ -120,12 +155,12 @@ export function guidance(weather, blocks, todayStr) {
       'Over an inch in a day. Check for erosion along block edges, standing water at the low ends of rows, and that ditches and culverts are clear.', big.map(d => d.date)));
   }
 
-  // Powdery mildew
+  // Powdery mildew (details and the day-by-day index are on the Today page card)
   if (green && weather.hourly) {
-    const i = mildewIndex(weather.hourly);
-    out.push(i >= 60 ? A('high', `Powdery mildew risk ${i} of 100, high`, 'Several days of 70-85°F favor powdery mildew. Use the shortest spray interval on the label.')
-      : i >= 30 ? A('watch', `Powdery mildew risk ${i} of 100, moderate`, 'Keep a normal spray interval and check leaf undersides.')
-      : A('info', `Powdery mildew risk ${i} of 100, low`, 'Weather does not favor mildew right now; a longer spray interval is reasonable.'));
+    const r = mildewRisk(weather.hourly, todayStr), L = MILDEW_LEVELS[r.level];
+    const rising = r.peak && mildewLevel(r.peak.index) !== r.level && r.peak.index > r.index;
+    out.push(A(rising && r.level === 'low' ? 'watch' : L.tag, `Powdery mildew risk ${r.index} of 100, ${L.name.toLowerCase()}`,
+      L.todo + (rising ? ` The forecast pushes it to ${r.peak.index} by ${r.peak.date.slice(5).replace('-', '/')}.` : '')));
   }
 
   // Water balance
@@ -166,7 +201,7 @@ export function guidance(weather, blocks, todayStr) {
   const order = { high: 0, watch: 1, ok: 2, info: 3, task: 4 };
   out.sort((a, b) => order[a.level] - order[b.level]);
   return {
-    calendarStage: cal,
+    calendarStage: cal, green,
     blocks: info.map(b => ({ ...b, stageName: b.stage ? STAGE_NAME[b.stage] : 'Fallow', age: b.stage ? ageLabel(b.leaf) : 'Fallow' })),
     alerts: out,
   };
