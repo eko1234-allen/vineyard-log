@@ -68,3 +68,19 @@ The site is an installable web app (`manifest.webmanifest`, `sw.js`, `icons/`). 
 Add to Home Screen; on a Mac in Safari it's File, then Add to Dock. The service worker always asks the network
 first, so new releases show up right away; it only falls back to the saved copy when offline. When you add a
 new file under `js/`, add it to `SHELL` in `sw.js` and bump `CACHE` there along with the `?v=` numbers.
+
+## Releasing an update
+
+Every release uses one stamp (e.g. `2026122102`): put it in every `?v=` (index.html and the imports in `js/`),
+in `CACHE` in `sw.js`, and in `version.json`. Open copies of the app check `version.json` when they come back
+into view (and every 30 minutes) and show an **Update now** bar when it is newer than the stamp they were loaded with.
+
+New details on a log entry go in `records.extra` (jsonb) rather than new columns, so releases don't need SQL.
+
+## Drone photos and video
+
+The Drone tab imports files from a DJI drone (phone or SD card): `js/drone.js` reads GPS, date, height and camera
+angle (EXIF + DJI XMP), flight paths from DJI `.SRT` files, shrinks videos over the 50 MB free-plan limit in the
+browser (Mediabunny / WebCodecs), and lays straight-down photos onto the map. Raise `maxUploadMB` in
+`js/config.js` after moving to a paid Supabase plan. Scout > Import findings reads a CSV/JSON of
+`date, lat, lon, block, problem, severity, species, note, photo` and adds each row to the heatmap.
