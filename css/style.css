@@ -139,3 +139,5 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .imgdate{background:rgb(0 0 0/.65);color:#fff;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px}
 
 .install{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.install img{border-radius:12px;flex:none}
+.updbar{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;top:calc(10px + env(safe-area-inset-top));z-index:2000;display:flex;gap:12px;align-items:center;background:var(--card);color:var(--ink);border:1px solid var(--vine);border-radius:16px;padding:8px 8px 8px 16px;box-shadow:0 8px 30px rgb(0 0 0/.25);font-weight:600;font-size:15px;max-width:calc(100vw - 20px)}
+.updbar button{white-space:nowrap;flex:none}

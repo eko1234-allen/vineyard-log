@@ -1,11 +1,11 @@
-import { store } from './data.js?v=2026122101';
-import { loadWeather, WMO } from './weather.js?v=2026122101';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026122101';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122101';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122101';
-import { registerApp, fill as installCard } from './install.js?v=2026122101';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122101';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122101';
+import { store } from './data.js?v=2026122102';
+import { loadWeather, WMO } from './weather.js?v=2026122102';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026122102';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122102';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122102';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122102';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122102';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122102';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -17,6 +17,7 @@ const dow = s => parseDay(s).toLocaleDateString(undefined, { weekday: 'short' })
 const fmtSize = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const main = $('#main'), dlg = $('#dlg');
 registerApp();
+watchUpdates();
 function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); }
 const PALETTE = ['#9b2335', '#c9a227', '#3d6b35', '#2d6a9f', '#8a4fa3', '#c2621b'];
 
@@ -227,7 +228,7 @@ async function openRecord(r) {
   ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
   ${r.body ? `<p class="pre">${esc(r.body)}</p>` : ''}
   ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th><th class="n">Readings</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(fmtNum(m.value))}${m.sd != null ? ` <span class="muted small">± ${esc(fmtNum(m.sd))}</span>` : ''}</td><td>${esc(m.unit)}</td><td class="n muted small">${m.n > 1 ? esc(m.n) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
-  ${r.lat != null || r.track?.length ? '<div id="rmap" class="spotmap" style="margin-top:12px"></div>' : ''}
+  ${r.lat != null || ex(r).track?.length ? '<div id="rmap" class="spotmap" style="margin-top:12px"></div>' : ''}
   ${media}</div>
   <div class="df">${canEdit() ? `<button class="btn danger" id="del">Delete</button><span class="spacer"></span>${r.tags?.includes('drone') && !r.tags.includes('scouting') && r.kind !== 'document' ? '<button class="btn" id="flag">Flag a problem here</button>' : ''}<button class="btn primary" id="ed">Edit</button>` : ''}</div>`;
   dlg.showModal();
@@ -235,7 +236,7 @@ async function openRecord(r) {
   if ($('#rmap', dlg) && window.L) {
     const L = window.L, rm = L.map($('#rmap', dlg)); addBase(L, rm, S.settings, toast);
     S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .06, interactive: false }).addTo(rm));
-    const pts = r.track?.length ? r.track : [[r.lat, r.lon]];
+    const pts = ex(r).track?.length ? ex(r).track : [[r.lat, r.lon]];
     if (pts.length > 1) L.polyline(pts, { color: '#2d6a9f', weight: 3 }).addTo(rm);
     if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 8, color: '#fff', weight: 2, fillColor: '#c2621b', fillOpacity: 1 }).addTo(rm);
     pts.length > 1 ? rm.fitBounds(pts, { padding: [20, 20], maxZoom: 20 }) : rm.setView(pts[0], 19);
@@ -692,6 +693,7 @@ function openReport(preset = null) {
 
 // ---------- DRONE: photos and video from the DJI drone, pinned where they were taken (see js/drone.js)
 const DRONE_TAG = 'drone';
+const ex = r => r.extra || {};   // drone details and flight path live in records.extra
 async function renderDrone() {
   main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Drone</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="dimp">Add drone photos or video</button>' : ''}</div>
   <p class="muted" style="margin-top:0">After a flight, download the photos from DJI Fly (or copy them off the SD card) and tap <b>Add drone photos or video</b>. Each photo is pinned where it was taken and filed under the block it shows.</p>
@@ -710,6 +712,14 @@ async function renderDrone() {
       <li>No map spot? Pick the files through <b>Choose File</b> (Files app) rather than the photo library, which can remove the location.</li></ul></section>
   </div></div>`;
   $('#dimp')?.addEventListener('click', openDroneImport);
+  // One-time database update for drone details (flight paths, camera angles). Shown until it's done.
+  if (canEdit() && !(await store.hasColumn('extra'))) {
+    const sql = 'alter table public.records add column if not exists extra jsonb;';
+    main.querySelector('p.muted').insertAdjacentHTML('afterend', `<div class="banner"><b>One-time setup:</b> so the app can save flight paths and camera angles, open Supabase, go to <b>SQL Editor</b>, paste this line and press <b>Run</b>. Photos still save without it.
+      <div class="row" style="margin-top:8px"><code style="flex:1;word-break:break-all">${esc(sql)}</code><button class="btn small" id="cpsql">Copy</button>
+      <a class="btn small" href="https://supabase.com/dashboard/project/remzestcxxyxrwiummtz/sql/new" target="_blank" rel="noopener">Open SQL Editor</a></div></div>`);
+    $('#cpsql').onclick = () => navigator.clipboard?.writeText(sql).then(() => toast('Copied'), () => toast('Select the line and copy it'));
+  }
   const recs = await store.records({ tag: DRONE_TAG, limit: 2000 }).catch(() => []);
   if (!$('#dlist')) return;
   const days = [...new Set(recs.map(r => r.record_date))];
@@ -723,7 +733,7 @@ async function renderDrone() {
   } else $('#dmap').innerHTML = '<p class="muted" style="padding:16px">The map could not load. Check your connection.</p>';
   const draw = () => {
     const day = $('#dfl').value, rows = day ? recs.filter(r => r.record_date === day) : recs;
-    const placed = rows.filter(r => r.lat != null || r.track?.length);
+    const placed = rows.filter(r => r.lat != null || ex(r).track?.length);
     $('#dmsg').textContent = !recs.length ? 'No drone photos yet.' : `${rows.length} item${rows.length === 1 ? '' : 's'}, ${placed.length} on the map.`;
     const el = $('#dlist'), top = rows.slice(0, 60);
     el.innerHTML = top.length ? top.map(recRow).join('') + (rows.length > 60 ? `<p class="muted small">Showing 60 of ${rows.length}. Pick a flight above, or tap a pin.</p>` : '') : '<p class="muted small">Nothing here yet.</p>';
@@ -731,14 +741,14 @@ async function renderDrone() {
     if (!m) return;
     group?.remove(); group = L.featureGroup().addTo(m);
     // overview photos underneath the pins, oldest first so the newest is on top (up to 12 at a time)
-    const over = $('#dov').checked ? rows.filter(r => r.file_path && r.lat != null && r.file_type?.startsWith('image') && isOverview(r.drone)).slice(0, 12).reverse() : [];
+    const over = $('#dov').checked ? rows.filter(r => r.file_path && r.lat != null && r.file_type?.startsWith('image') && isOverview(ex(r).drone)).slice(0, 12).reverse() : [];
     const mine = group;
     over.forEach(async r => {
-      try { const lyr = await overviewLayer(L, await store.fileUrl(r.file_path), r.lat, r.lon, r.drone); if (group === mine) { lyr.on('click', () => openRecord(r)).addTo(group); lyr.bringToBack(); } }
+      try { const lyr = await overviewLayer(L, await store.fileUrl(r.file_path), r.lat, r.lon, ex(r).drone); if (group === mine) { lyr.on('click', () => openRecord(r)).addTo(group); lyr.bringToBack(); } }
       catch { /* photo could not be drawn; its pin still shows */ }
     });
     placed.forEach(r => {
-      if (r.track?.length > 1) L.polyline(r.track, { color: '#2d6a9f', weight: 3, opacity: .8 }).on('click', () => openRecord(r)).addTo(group);
+      if (ex(r).track?.length > 1) L.polyline(ex(r).track, { color: '#2d6a9f', weight: 3, opacity: .8 }).on('click', () => openRecord(r)).addTo(group);
       if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 7, color: '#fff', weight: 2, fillColor: r.kind === 'video' ? '#2d6a9f' : '#c9a227', fillOpacity: 1 })
         .bindTooltip(esc(r.title)).on('click', () => openRecord(r)).addTo(group);
     });
@@ -826,8 +836,8 @@ function openDroneImport() {
         const rec = { kind: it.kind === 'video' ? 'video' : it.kind === 'path' ? 'document' : 'photo', record_date: it.date || todayStr(), block_id: it.block_id,
           title: `${what}${bname ? ' – ' + bname : ''}`, body: body.filter(Boolean).join('\n'),
           tags: [...new Set([DRONE_TAG, 'flight-' + (it.date || todayStr()), ...extra])],
-          lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, ...(it.track?.length ? { track: it.track } : {}),
-          ...(it.height_m != null || it.pitch != null ? { drone: { height_m: it.height_m ?? null, pitch: it.pitch ?? null, heading: it.heading ?? null } } : {}) };
+          lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, extra: { ...(it.track?.length ? { track: it.track } : {}),
+            ...(it.height_m != null || it.pitch != null ? { drone: { height_m: it.height_m ?? null, pitch: it.pitch ?? null, heading: it.heading ?? null } } : {}) } };
         say(file ? 'Uploading…' : 'Saving…');
         const sv = await store.saveRecord(rec, file, () => say('Uploading…'));
         noTrack ||= !!sv?._noTrack; noSpot ||= !!sv?._noSpot;
@@ -837,7 +847,7 @@ function openDroneImport() {
     try { await lock?.release(); } catch {}
     busy = false;
     const msg = `Saved ${saved} of ${todo.length}.` + (failed ? ` ${failed} could not be saved; see the notes above.` : '')
-      + (noSpot ? ' Map spots need the database update first.' : noTrack ? ' Flight paths need the database update first.' : '');
+      + (noSpot ? ' Map spots need the database update first.' : noTrack ? ' Flight paths and camera angles need the one-time database update (see the Drone page).' : '');
     if (!failed) { dlg.close(); toast(msg, noSpot || noTrack ? 6000 : 3000); route(); }
     else { $('#dmsg2', dlg).textContent = msg; $('#dsave', dlg).disabled = false; $('#dsave', dlg).textContent = 'Try the rest again'; }
   };
