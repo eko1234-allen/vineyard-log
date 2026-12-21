@@ -1,10 +1,10 @@
-import { store } from './data.js?v=2026121901';
-import { loadWeather, WMO } from './weather.js?v=2026121901';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121901';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121901';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121901';
-import { registerApp, fill as installCard } from './install.js?v=2026121901';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121901';
+import { store } from './data.js?v=2026122101';
+import { loadWeather, WMO } from './weather.js?v=2026122101';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122101';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122101';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122101';
+import { registerApp, fill as installCard } from './install.js?v=2026122101';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122101';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -151,6 +151,7 @@ function renderToday() {
       <div class="alert-item ${a.level}"><h3>${esc(a.title)}${a.level === 'high' ? '<span class="tag high">Act now</span>' : a.level === 'watch' ? '<span class="tag watch">Watch</span>' : ''}</h3>
       <div class="small" style="margin-top:4px">${esc(a.detail)}</div>${a.days.length ? `<div class="muted small" style="margin-top:4px">${a.days.map(x => dow(x) + ' ' + (parseDay(x).getMonth() + 1) + '/' + parseDay(x).getDate()).join(', ')}</div>` : ''}</div>`).join('')}</div>
       <p class="muted small" style="margin-bottom:0">Guidance is based on the forecast, each block's growth stage and vine age. Set an observed stage on a block when it differs from the calendar.</p></section>
+    ${mildewCard(W, G)}
     </div><div class="stack">
     <section class="card"><h3 style="margin-bottom:10px">Season so far</h3><div class="stats">
       <div class="stat"><div class="v">${Math.round(W.seasonGdd).toLocaleString()}</div><div class="muted small">Growing degree days (°F), ${W.inSeason ? 'since Apr 1' : W.gsYear + ' season'}</div></div>
@@ -163,9 +164,36 @@ function renderToday() {
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
   $('#quick')?.addEventListener('click', () => openEditor());
+  $('#pmScout')?.addEventListener('click', () => { S.scoutWhat = 'Powdery mildew'; });
   bindSheetButtons(main); photosCard(); installCard();
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
 }
+// Powdery mildew risk (Gubler-Thomas index): today's number, what it means,
+// the spray interval it suggests, the last week and the week ahead, and a
+// shortcut to the Scout map filtered to powdery mildew.
+function mildewCard(W, G) {
+  if (!W.hourly) return '';
+  const r = mildewRisk(W.hourly, W.todayStr), L = MILDEW_LEVELS[r.level];
+  const past = r.series.filter(x => !x.forecast).slice(-7), next = r.series.filter(x => x.forecast).slice(0, 7);
+  const dayCell = x => { const lv = mildewLevel(x.index), d = parseDay(x.date);
+    return `<div class="pmday${x.date === W.todayStr ? ' today' : ''}" title="${esc(`${fmtDate(x.date)}: index ${x.index}. ${x.hours} hours in a row at 70-85°F${x.hot ? ', reached 95°F' : ''}`)}">
+      <div class="pmbar"><i class="${lv}" style="height:${Math.max(4, x.index)}%"></i></div><b>${x.index}</b>
+      <span class="muted">${x.date === W.todayStr ? 'Today' : dow(x.date).slice(0, 2)}</span><span class="muted">${d.getMonth() + 1}/${d.getDate()}</span>${x.mildewDay ? '<span class="pmdot" aria-label="mildew day"></span>' : ''}</div>`; };
+  const rising = r.peak && r.peak.index > r.index && mildewLevel(r.peak.index) !== r.level;
+  const off = !G.green;
+  return `<section class="card pm"><div class="row" style="align-items:flex-start;gap:14px">
+      <div class="pmscore ${r.level}"><div class="v">${r.index}</div><div class="small">of 100</div></div>
+      <div style="flex:1;min-width:0"><h2 style="margin:0">Powdery mildew risk: ${esc(L.name.toLowerCase())}</h2>
+      <p class="small" style="margin:4px 0 0">${off ? 'The vines are dormant, so there are no leaves for mildew to grow on and nothing to spray. This number is from the weather only. It starts to matter at budbreak (around March).' : esc(L.means)}</p></div></div>
+    ${off ? '' : `<div class="alert-item ${L.tag === 'info' ? 'ok' : L.tag}" style="margin-top:12px"><h3>What to do</h3><div class="small" style="margin-top:4px">${esc(L.todo)}</div>
+      ${rising ? `<div class="small" style="margin-top:6px"><b>Heads up:</b> the forecast pushes the risk to ${r.peak.index} (${esc(MILDEW_LEVELS[mildewLevel(r.peak.index)].name.toLowerCase())}) by ${esc(dow(r.peak.date))} ${parseDay(r.peak.date).getMonth() + 1}/${parseDay(r.peak.date).getDate()}. Plan the next spray for then.</div>` : ''}</div>`}
+    <div class="pmstrip" aria-label="Mildew risk by day, last week and next week">${past.map(dayCell).join('')}<div class="pmsep" aria-hidden="true"></div>${next.map(dayCell).join('')}</div>
+    <div class="legend small"><span><i style="background:var(--vine)"></i>0-30 low</span><span><i style="background:var(--amber)"></i>40-50 moderate</span><span><i style="background:var(--red)"></i>60-100 high</span><span><i class="pmdot" style="position:static"></i>6+ hours at 70-85°F</span></div>
+    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><a class="btn${off ? '' : ' primary'}" id="pmScout" href="#scout">Check rows on the Scout map</a></div>
+    <details class="small" style="margin-top:10px"><summary>How this is worked out</summary><p style="margin:6px 0 0">This is the UC Davis (Gubler-Thomas) powdery mildew risk index, built from hourly temperatures at your vineyard. A day counts toward mildew when it has at least 6 hours in a row between 70 and 85°F. Three of those days in a row start an outbreak (60). After that, each mildew day adds 20, each other day takes away 10, and a day that reaches 95°F takes away another 10. Bars to the right of the gap use the forecast. The count starts two weeks back, which is enough for it to reach any value. Spray intervals are UC IPM guidelines: always follow the product label.</p></details>
+  </section>`;
+}
+
 function blockStatusCard(G) {
   const list = G ? G.blocks : S.blocks;
   if (!list.length) return `<section class="card"><h3>Blocks</h3><p class="muted small">No blocks yet. Add them on the <a href="#blocks">Blocks</a> page.</p></section>`;
@@ -520,6 +548,7 @@ async function setupHeat(m) {
   const label = x => x.startsWith(REPORT) ? x.slice(REPORT.length) : x;
   const sel = $('#hm'); if (!sel) return;
   sel.innerHTML += [...new Set(pest.map(x => label(x.metric)))].sort().map(x => `<option>${esc(x)}</option>`).join('');
+  if (S.scoutWhat) { if (![...sel.options].some(o => o.value === S.scoutWhat)) sel.add(new Option(S.scoutWhat)); sel.value = S.scoutWhat; S.scoutWhat = null; }
   const where = Object.fromEntries(spots.map(x => [x.id, [x.lat, x.lon]]));
   const recById = Object.fromEntries(recs.map(r => [r.id, r]));
   const sl = $('#slist');
@@ -556,11 +585,11 @@ async function setupHeat(m) {
   draw();
 }
 
-function openReport() {
+function openReport(preset = $('#hm')?.value) {
   let spot = null;
   dlg.innerHTML = `<form id="rf" method="dialog"><div class="dh"><h3 style="flex:1">Report what I see</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
     <label for="rph" style="margin-top:0">1. Take a photo</label><input type="file" id="rph" accept="image/*" capture="environment">
-    <label for="rw">2. What is it?</label><select id="rw" required><option value="">Choose…</option>${SIGHTINGS.map(([n]) => `<option>${esc(n)}</option>`).join('')}</select>
+    <label for="rw">2. What is it?</label><select id="rw" required><option value="">Choose…</option>${SIGHTINGS.map(([n]) => `<option${n === preset ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
     <label>3. How bad?</label><div class="sev">${SEVERITY.map(([n, v, d], i) => `<label class="sevopt"><input type="radio" name="sev" value="${v}"${i === 0 ? ' checked' : ''}><b>${esc(n)}</b><span class="muted small">${esc(d)}</span></label>`).join('')}</div>
     <label>4. Where</label><div class="muted small" id="spottxt">Finding your location…</div><div id="spotmap" class="spotmap" style="margin-top:6px"></div>
     <p class="muted small" style="margin:4px 0 0">Tap the map to move the spot if it's off.</p>
