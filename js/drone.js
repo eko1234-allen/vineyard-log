@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122103';
+import { CONFIG } from './config.js?v=2026122104';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -19,6 +19,7 @@ export function kindOf(file) {
   const e = ext(file.name);
   if (e === 'srt') return 'srt';
   if (e === 'dng') return 'raw';
+  if (e === 'glb') return 'model';
   if (file.type.startsWith('video') || ['mp4', 'mov', 'm4v'].includes(e)) return 'video';
   if (file.type.startsWith('image') || ['jpg', 'jpeg', 'png', 'heic'].includes(e)) return 'photo';
   return 'other';
@@ -180,6 +181,7 @@ export function planFor(it, cloud, photoSize = 'full') {
   if (it.kind === 'raw') return { ok: false, text: 'RAW (DNG) photos are too big to store. Save the JPEG copy instead (set DJI Fly to JPEG + RAW).' };
   if (it.kind === 'other') return { ok: false, text: 'Not a photo or video. Use “Add to log” for other files.' };
   if (it.kind === 'path') return { ok: true, text: 'Flight path only (no video picked with it).' };
+  if (it.kind === 'model') return cloud && it.size > LIMIT ? { ok: false, text: `3D model is over ${Math.round(LIMIT / 1e6)} MB. In WebODM, export it again with a smaller texture size.` } : { ok: true, text: '3D model: saves as is and opens in a 3D viewer.' };
   if (it.kind === 'photo') {
     if (photoSize === 'small' && it.size > SMALL_PHOTO) return { ok: true, shrink: true, text: 'Saves a smaller copy (about 4000 px wide).' };
     if (cloud && it.size > MAX_UPLOAD) return { ok: true, shrink: true, full: true, text: 'Too big for the storage plan: saves the sharpest copy that fits.' };
