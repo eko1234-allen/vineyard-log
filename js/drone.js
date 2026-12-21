@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122105';
+import { CONFIG } from './config.js?v=2026122106';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -278,4 +278,14 @@ export async function overviewLayer(L, url, lat, lon, m) {
   const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));   // PNG keeps the corners outside the photo see-through
   const dLat = H2 / 2 / 111320, dLon = W2 / 2 / (111320 * Math.cos(lat * Math.PI / 180));
   return L.imageOverlay(URL.createObjectURL(blob), [[lat - dLat, lon - dLon], [lat + dLat, lon + dLon]], { opacity: 0.95, interactive: true });
+}
+
+// Height, camera angle and heading read straight from a saved photo (first 512 KB holds the EXIF and DJI XMP),
+// for entries saved before the extra column existed or from older versions of the app.
+export async function photoMetaFromUrl(url) {
+  let r = await fetch(url, { headers: { Range: 'bytes=0-524287' } }).catch(() => null);
+  if (!r || !r.ok) r = await fetch(url);
+  const blob = await r.blob();
+  const m = await readPhoto(new File([blob.slice(0, 524288)], 'photo.jpg', { type: 'image/jpeg' }));
+  return { height_m: m.height_m ?? null, pitch: m.pitch ?? null, heading: m.heading ?? null };
 }
