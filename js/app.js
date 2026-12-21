@@ -1,11 +1,11 @@
-import { store } from './data.js?v=2026122103';
-import { loadWeather, WMO } from './weather.js?v=2026122103';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122103';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122103';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122103';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122103';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122103';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122103';
+import { store } from './data.js?v=2026122104';
+import { loadWeather, WMO } from './weather.js?v=2026122104';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122104';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122104';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122104';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122104';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122104';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122104';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -247,7 +247,10 @@ async function openRecord(r) {
   if (r.file_path) {
     const url = await store.fileUrl(r.file_path);
     const ft = r.file_type || '';
-    media = ft.startsWith('image') ? `<img src="${esc(url)}" alt="">` : ft.startsWith('audio') ? `<audio controls src="${esc(url)}"></audio>`
+    const glb = /\.glb$/i.test(r.file_name || '') || ft === 'model/gltf-binary';
+    if (glb) loadModelViewer();
+    media = glb ? `<model-viewer src="${esc(url)}" camera-controls touch-action="pan-y" auto-rotate shadow-intensity="0" exposure="1" alt="${esc(r.title)}" style="width:100%;height:min(60vh,460px);background:#dfe6d8;border-radius:12px"></model-viewer><p class="muted small" style="margin:6px 0 0">Drag to turn it, pinch or scroll to zoom.</p>`
+      : ft.startsWith('image') ? `<img src="${esc(url)}" alt="">` : ft.startsWith('audio') ? `<audio controls src="${esc(url)}"></audio>`
       : ft.startsWith('video') ? `<video controls playsinline src="${esc(url)}"></video>` : '';
     media = `<div class="media" style="margin-top:12px">${media}<div class="row" style="margin-top:8px"><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">Open ${esc(r.file_name)}</a><span class="muted small">${fmtSize(r.file_size || 0)}</span></div><div id="pv"></div></div>`;
   }
@@ -277,6 +280,8 @@ async function openRecord(r) {
   if (r.kind === 'spreadsheet' && r.file_path) previewSheet(await store.fileUrl(r.file_path), $('#pv', dlg));
   else if (r.extracted_text && !r.file_type?.match(/^(image|audio|video)/)) $('#pv', dlg) && ($('#pv', dlg).innerHTML = `<div class="preview pre small" style="padding:10px">${esc(r.extracted_text.slice(0, 20000))}</div>`);
 }
+let mvLoading;
+const loadModelViewer = () => mvLoading ||= import('https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js').catch(() => { mvLoading = null; });
 async function previewSheet(url, el) {
   if (!el || !url) return;
   try {
@@ -525,7 +530,7 @@ const SIGHTINGS = [
   ['Powdery mildew', 'disease'], ['Botrytis bunch rot', 'disease'], ['Sour rot', 'disease'], ['Downy mildew', 'disease'], ['Phomopsis', 'disease'],
   ['Leafroll or red blotch symptoms', 'disease'], ["Pierce's disease", 'disease'], ['Trunk disease or dieback', 'disease'],
   ['Leafhoppers', 'pest'], ['Spider mites', 'pest'], ['Mealybugs', 'pest'], ['Moths or larvae', 'pest'], ['Sharpshooters', 'pest'],
-  ['Birds or wildlife damage', 'pest'], ['Weeds or unwanted grasses', 'weed'], ['Missing or dead vines', 'damage'], ['Frost, hail or sunburn damage', 'damage'], ['Water stress (wilting)', 'damage'], ['Nutrient symptoms (yellowing)', 'damage'], ['Other', 'other'],
+  ['Birds or wildlife damage', 'pest'], ['Weeds or unwanted grasses', 'weed'], ['Missing or dead vines', 'damage'], ['Gophers or other rodents', 'pest'], ['Grow tube, trellis or irrigation damage', 'damage'], ['Pruning or vine work due', 'other'], ['Frost, hail or sunburn damage', 'damage'], ['Water stress (wilting)', 'damage'], ['Nutrient symptoms (yellowing)', 'damage'], ['Other', 'other'],
 ];
 const SEVERITY = [['Light', 15, 'A few leaves or clusters'], ['Moderate', 45, 'Easy to find on many vines'], ['Heavy', 85, 'On most vines here']];
 const REPORT = 'Field report: ';
@@ -617,7 +622,12 @@ function parseCsv(text) {
 function findingFrom(o) {
   const lat = parseFloat(o.lat ?? o.latitude), lon = parseFloat(o.lon ?? o.lng ?? o.longitude);
   const raw = String(o.problem ?? o.what ?? '').trim(), low = raw.toLowerCase();
-  const match = SIGHTINGS.find(([n]) => n.toLowerCase() === low) || (/weed|grass|thistle|bindweed|nutsedge|mare'?s ?tail|ryegrass/.test(low) && SIGHTINGS.find(x => x[1] === 'weed'))
+  const hay = low === 'other' ? low + ' ' + String(o.note || '').toLowerCase() : low;   // "Other" rows: guess the type from the note
+  const byWord = (re, pick) => re.test(hay) && SIGHTINGS.find(pick);
+  const match = (low !== 'other' && SIGHTINGS.find(([n]) => n.toLowerCase() === low))
+    || byWord(/gopher|rodent|vole|squirrel|mound/, x => x[0].startsWith('Gophers')) || byWord(/grow ?tube|carton|trellis|stake|drip|irrigation/, x => x[0].startsWith('Grow tube'))
+    || byWord(/prun|unpruned|canes|suckering/, x => x[0].startsWith('Pruning'))
+    || SIGHTINGS.find(([n]) => n.toLowerCase() === low) || (/weed|grass|thistle|bindweed|nutsedge|mare'?s ?tail|ryegrass/.test(low) && SIGHTINGS.find(x => x[1] === 'weed'))
     || (/missing|dead vine|gap/.test(low) && SIGHTINGS.find(x => x[0].startsWith('Missing'))) || SIGHTINGS.find(([n]) => low && (n.toLowerCase().includes(low) || low.includes(n.toLowerCase().split(' ')[0])));
   const sv = String(o.severity ?? '').toLowerCase();
   const sev = SEVERITY.find(([n]) => n.toLowerCase() === sv) || (Number.isFinite(parseFloat(sv)) ? SEVERITY.reduce((a, b) => Math.abs(b[1] - parseFloat(sv)) < Math.abs(a[1] - parseFloat(sv)) ? b : a) : SEVERITY[0]);
@@ -627,6 +637,14 @@ function findingFrom(o) {
   const what = match ? match[0] : 'Other';
   return { ll, block, date, what, kind: match ? match[1] : 'other', sev, note: [match && match[0].toLowerCase() === low ? '' : raw, o.species ? 'Species: ' + o.species : '', o.note, o.photo ? 'Photo: ' + o.photo : ''].filter(Boolean).join('\n'), ok: !!(ll || block) && !!raw };
 }
+async function readFindings(f) {
+  const text = await f.text();
+  const raw = /^\s*[[{]/.test(text) ? [].concat(JSON.parse(text).findings || JSON.parse(text)) : parseCsv(text);
+  return raw.map(findingFrom);
+}
+const saveFinding = x => store.saveRecord({ kind: 'photo', record_date: x.date, block_id: x.block?.id || null, title: `Scouting: ${x.what} (${x.sev[0].toLowerCase()})`,
+  body: x.note || null, tags: ['scouting', x.kind, 'imported'], lat: x.ll?.[0] ?? null, lon: x.ll?.[1] ?? null,
+  measurements: [{ metric: REPORT + x.what, value: x.sev[1], unit: '% (estimated)', category: 'pests', note: x.sev[0] }] }, null);
 function openFindingsImport() {
   let list = [];
   dlg.innerHTML = `<form id="ff2" method="dialog"><div class="dh"><h3 style="flex:1">Import findings</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
@@ -640,9 +658,7 @@ function openFindingsImport() {
   $('#ffile', dlg).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      const text = await f.text();
-      const raw = /^\s*[[{]/.test(text) ? [].concat(JSON.parse(text).findings || JSON.parse(text)) : parseCsv(text);
-      list = raw.map(findingFrom);
+      list = await readFindings(f);
     } catch (err) { $('#fmsg', dlg).textContent = 'Could not read that file: ' + err.message; return; }
     const good = list.filter(x => x.ok);
     $('#flist', dlg).innerHTML = list.map(x => `<div class="card" style="padding:8px 12px;margin:0${x.ok ? '' : ';opacity:.55'}"><b>${esc(x.what)}</b> <span class="muted small">(${esc(x.sev[0].toLowerCase())})</span>
@@ -656,9 +672,7 @@ function openFindingsImport() {
     try {
       for (const x of list.filter(x => x.ok)) {
         $('#fmsg', dlg).textContent = `Saving ${++n}…`;
-        await store.saveRecord({ kind: 'photo', record_date: x.date, block_id: x.block?.id || null, title: `Scouting: ${x.what} (${x.sev[0].toLowerCase()})`,
-          body: x.note || null, tags: ['scouting', x.kind, 'imported'], lat: x.ll?.[0] ?? null, lon: x.ll?.[1] ?? null,
-          measurements: [{ metric: REPORT + x.what, value: x.sev[1], unit: '% (estimated)', category: 'pests', note: x.sev[0] }] }, null);
+        await saveFinding(x);
       }
       dlg.close(); toast(`Added ${n} finding${n === 1 ? '' : 's'} to the map`); route();
     } catch (err) { $('#fmsg', dlg).textContent = `Saved ${n - 1}; then: ${err.message}`; $('#fsave', dlg).disabled = false; }
@@ -789,11 +803,12 @@ async function renderDrone() {
 }
 
 function openDroneImport() {
-  let items = [];
+  let items = [], findings = [];
   const cloud = store.mode === 'cloud';
   dlg.innerHTML = `<form id="df" method="dialog"><div class="dh"><h3 style="flex:1">Add drone photos or video</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
-    <label for="dfiles" style="margin-top:0">Pick the photos, videos (and .SRT files) from one or more flights</label>
-    <input type="file" id="dfiles" multiple accept="image/*,video/*,.srt,.SRT,.dng,.DNG">
+    <label for="dfiles" style="margin-top:0">Pick the photos, videos (and .SRT files) from one or more flights. You can add Claude's findings file and a 3D model (.glb) in the same pick.</label>
+    <input type="file" id="dfiles" multiple accept="image/*,video/*,.srt,.SRT,.dng,.DNG,.csv,.json,.glb">
+    <div id="dfind" class="small" style="margin-top:8px"></div>
     <fieldset id="dps" style="border:0;padding:0;margin:10px 0 0"><legend class="small" style="font-weight:600">Photo size</legend><div class="sev" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <label class="sevopt"><input type="radio" name="dps" value="full" checked><b>Full resolution</b><span class="muted small">Best for zooming in on problems. About 50 photos per GB at 50 MP.</span></label>
       <label class="sevopt"><input type="radio" name="dps" value="small"><b>Smaller</b><span class="muted small">For overviews. About 250 photos per GB.</span></label></div></fieldset>
@@ -810,7 +825,7 @@ function openDroneImport() {
     const ok = items.filter(it => it.plan.ok);
     $('#ditems', dlg).innerHTML = items.map((it, i) => `<div class="card" style="padding:10px 12px;margin:0" data-i="${i}">
       <div class="row" style="gap:8px"><b style="flex:1;word-break:break-all">${esc(it.name)}</b><span class="muted small">${fmtSize(it.size)}</span></div>
-      <div class="muted small">${esc([it.kind === 'path' ? 'Flight path' : it.kind === 'video' ? 'Video' : it.kind === 'photo' ? 'Photo' : '', fmtDate(it.date),
+      <div class="muted small">${esc([it.kind === 'path' ? 'Flight path' : it.kind === 'video' ? 'Video' : it.kind === 'photo' ? 'Photo' : it.kind === 'model' ? '3D model' : '', fmtDate(it.date),
         it.lat != null ? (it.track?.length > 1 ? `flight path, ${it.track.length} points` : 'map spot found') : 'no map spot in this file', fmtHeight(it.height_m), it.kind !== 'photo' ? fmtDuration(it.seconds) : '', it.srt ? 'with ' + it.srt : ''].filter(Boolean).join(' · '))}</div>
       ${it.plan.ok ? `<div class="f2"><div><label class="small" style="margin-top:6px">Block</label><select class="dib">${blockOpts(it.block_id)}</select></div>
         <div><label class="small" style="margin-top:6px">Date</label><input type="date" class="did" value="${esc(it.date || todayStr())}"></div></div>` : ''}
@@ -821,16 +836,21 @@ function openDroneImport() {
       card.querySelector('.dib')?.addEventListener('change', e => it.block_id = e.target.value || null);
       card.querySelector('.did')?.addEventListener('change', e => it.date = e.target.value);
     });
-    $('#dsave', dlg).disabled = !ok.length;
-    $('#dsave', dlg).textContent = ok.length ? `Save ${ok.length} item${ok.length === 1 ? '' : 's'}` : 'Save';
+    const nf = findings.filter(x => x.ok && !x.saved).length;
+    $('#dfind', dlg).innerHTML = findings.length ? `<b>Findings file:</b> ${nf} finding${nf === 1 ? '' : 's'} will go on the Scout map (${esc([...new Set(findings.filter(x => x.ok).map(x => x.what))].join(', '))}).` : '';
+    $('#dsave', dlg).disabled = !ok.length && !nf;
+    $('#dsave', dlg).textContent = ok.length || nf ? 'Save ' + [ok.length ? `${ok.length} item${ok.length === 1 ? '' : 's'}` : '', nf ? `${nf} finding${nf === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ') : 'Save';
   };
   const photoSize = () => dlg.querySelector('input[name=dps]:checked')?.value || 'full';
   dlg.querySelectorAll('input[name=dps]').forEach(r => r.onchange = () => { items.forEach(it => { if (!it.saved) it.plan = planFor(it, cloud, photoSize()); }); show(); });
   $('#dfiles', dlg).onchange = async e => {
     $('#dmsg2', dlg).textContent = 'Reading the files…';
-    items = await readFootage(e.target.files);
+    const all = [...e.target.files], isFind = f => /\.(csv|json)$/i.test(f.name);
+    findings = [];
+    for (const f of all.filter(isFind)) { try { findings.push(...await readFindings(f)); } catch (err) { $('#dmsg2', dlg).textContent = `Could not read ${f.name}: ${err.message}`; } }
+    items = await readFootage(all.filter(f => !isFind(f)));
     items.forEach(it => { it.plan = planFor(it, cloud, photoSize()); it.block_id = blockFor(S.blocks, it)?.id || null; });
-    $('#dmsg2', dlg).textContent = items.length ? '' : 'No files picked.';
+    if (!items.length && !findings.length) $('#dmsg2', dlg).textContent = 'No files picked.';
     show();
   };
   $('#df', dlg).onsubmit = async e => {
@@ -858,14 +878,15 @@ function openDroneImport() {
           }
         }
         const bname = blockName(it.block_id);
-        const what = it.kind === 'video' ? 'Drone video' : it.kind === 'path' ? 'Drone flight path' : 'Drone photo';
-        body.push(`Original file: ${it.name} (${fmtSize(it.size)})${file && file !== it.file ? ', kept on the SD card or phone; this is a smaller copy' : ''}.`);
+        if (it.kind === 'model') file = new File([it.file], it.name, { type: 'model/gltf-binary' });
+        const what = it.kind === 'video' ? 'Drone video' : it.kind === 'path' ? 'Drone flight path' : it.kind === 'model' ? '3D model' : 'Drone photo';
+        body.push(`Original file: ${it.name} (${fmtSize(it.size)})${file && it.plan.shrink && file !== it.file ? ', kept on the SD card or phone; this is a smaller copy' : ''}.`);
         if (it.height_m != null) body.push(`Height above takeoff: ${Math.round(it.height_m * 3.281)} ft.`);
         if (it.pitch != null) body.push(`Camera angle: ${Math.round(Math.abs(it.pitch))}° down${it.heading != null ? `, facing ${Math.round((it.heading + 360) % 360)}°` : ''}.`);
         if (it.kind !== 'photo' && it.seconds) body.push(`Length: ${fmtDuration(it.seconds).replace(' long', '')}.`);
-        const rec = { kind: it.kind === 'video' ? 'video' : it.kind === 'path' ? 'document' : 'photo', record_date: it.date || todayStr(), block_id: it.block_id,
+        const rec = { kind: it.kind === 'video' ? 'video' : it.kind === 'path' || it.kind === 'model' ? 'document' : 'photo', record_date: it.date || todayStr(), block_id: it.block_id,
           title: `${what}${bname ? ' – ' + bname : ''}`, body: body.filter(Boolean).join('\n'),
-          tags: [...new Set([DRONE_TAG, 'flight-' + (it.date || todayStr()), ...extra])],
+          tags: [...new Set([DRONE_TAG, 'flight-' + (it.date || todayStr()), ...(it.kind === 'model' ? ['3d'] : []), ...extra])],
           lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, extra: { ...(it.track?.length ? { track: it.track } : {}),
             ...(it.height_m != null || it.pitch != null ? { drone: { height_m: it.height_m ?? null, pitch: it.pitch ?? null, heading: it.heading ?? null } } : {}) } };
         say(file ? 'Uploading…' : 'Saving…');
@@ -874,9 +895,15 @@ function openDroneImport() {
         it.saved = true; saved++; say('Saved ✓');
       } catch (err) { failed++; say('Could not save: ' + err.message); }
     }
+    let fsaved = 0;
+    for (const x of findings.filter(x => x.ok && !x.saved)) {
+      if (!busy) break;
+      try { $('#dfind', dlg).textContent = `Adding findings to the Scout map… ${fsaved + 1}`; await saveFinding(x); x.saved = true; fsaved++; }
+      catch (err) { failed++; $('#dfind', dlg).textContent = 'Could not add a finding: ' + err.message; }
+    }
     try { await lock?.release(); } catch {}
     busy = false;
-    const msg = `Saved ${saved} of ${todo.length}.` + (failed ? ` ${failed} could not be saved; see the notes above.` : '')
+    const msg = (todo.length ? `Saved ${saved} of ${todo.length}.` : '') + (fsaved ? ` Added ${fsaved} finding${fsaved === 1 ? '' : 's'} to the Scout map.` : '') + (failed ? ` ${failed} could not be saved; see the notes above.` : '')
       + (noSpot ? ' Map spots need the database update first.' : noTrack ? ' Flight paths and camera angles need the one-time database update (see the Drone page).' : '');
     if (!failed) { dlg.close(); toast(msg, noSpot || noTrack ? 6000 : 3000); route(); }
     else { $('#dmsg2', dlg).textContent = msg; $('#dsave', dlg).disabled = false; $('#dsave', dlg).textContent = 'Try the rest again'; }

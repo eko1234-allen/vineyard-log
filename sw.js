@@ -2,7 +2,7 @@
 // Always asks the network first, so a new release shows up right away;
 // the saved copy is used only when the network can't be reached.
 // Supabase, weather and map tiles are other sites, so they are never cached here.
-const CACHE = 'vineyard-log-2026122103';
+const CACHE = 'vineyard-log-2026122104';
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/data.js', 'js/config.js', 'js/weather.js', 'js/guide.js',
   'js/basemaps.js', 'js/photos.js', 'js/protocols.js', 'js/install.js', 'js/drone.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
