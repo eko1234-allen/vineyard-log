@@ -1,11 +1,11 @@
-import { store } from './data.js?v=2026122104';
-import { loadWeather, WMO } from './weather.js?v=2026122104';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122104';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122104';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122104';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122104';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122104';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122104';
+import { store } from './data.js?v=2026122105';
+import { loadWeather, WMO } from './weather.js?v=2026122105';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122105';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122105';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122105';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122105';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122105';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122105';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);

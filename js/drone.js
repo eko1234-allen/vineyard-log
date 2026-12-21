@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122104';
+import { CONFIG } from './config.js?v=2026122105';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -32,7 +32,8 @@ export async function readPhoto(file) {
   try { Object.assign(out, exif(buf)); } catch {}
   const text = new TextDecoder('latin1').decode(buf.buffer);
   const x = k => { const m = text.match(new RegExp('drone-dji:' + k + '="([^"]+)"')) || text.match(new RegExp('<drone-dji:' + k + '>([^<]+)<')); return m ? parseFloat(m[1]) : NaN; };
-  const rel = x('RelativeAltitude'), pitch = x('GimbalPitchDegree'), yaw = x('FlightYawDegree');
+  // The camera's own direction (gimbal yaw) is what the picture faces; on drones with a turning gimbal it differs from the aircraft's.
+  const rel = x('RelativeAltitude'), pitch = x('GimbalPitchDegree'), gy = x('GimbalYawDegree'), yaw = Number.isFinite(gy) ? gy : x('FlightYawDegree');
   if (Number.isFinite(rel)) out.height_m = rel;
   if (Number.isFinite(pitch)) out.pitch = pitch;
   if (Number.isFinite(yaw)) out.heading = yaw;
