@@ -1,11 +1,11 @@
-import { store } from './data.js?v=2026122105';
-import { loadWeather, WMO } from './weather.js?v=2026122105';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122105';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122105';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122105';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122105';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122105';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122105';
+import { store } from './data.js?v=2026122106';
+import { loadWeather, WMO } from './weather.js?v=2026122106';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122106';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122106';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122106';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122106';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122106';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122106';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -130,9 +130,9 @@ function renderToday() {
   const W = S.weather;
   const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
   if (!W) {
-    main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
+    main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="droneCard" hidden style="margin-top:18px"></section><section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
     $('#quick')?.addEventListener('click', () => openEditor());
-    bindSheetButtons(main); photosCard(); installCard();
+    bindSheetButtons(main); photosCard(); installCard(); droneCard();
     return;
   }
   const G = guidance(W, S.blocks, W.todayStr);
@@ -161,6 +161,7 @@ function renderToday() {
       <div class="stat"><div class="v">${esc(STAGE_NAME[G.calendarStage])}</div><div class="muted small">Typical stage for this date</div></div>
     </div></section>
     ${blockStatusCard(G)}
+    <section class="card" id="droneCard" hidden></section>
     <section class="card" id="photos"></section>
     ${measureNowCard()}
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
@@ -168,6 +169,7 @@ function renderToday() {
   $('#quick')?.addEventListener('click', () => openEditor());
   $('#pmScout')?.addEventListener('click', () => { S.scoutWhat = 'Powdery mildew'; });
   bindSheetButtons(main); photosCard(); installCard();
+  droneCard();
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
 }
 // Powdery mildew risk (Gubler-Thomas index): today's number, what it means,
@@ -517,6 +519,8 @@ function renderBlocks() {
     layers.push(p); all.push(...b.polygon);
   });
   if (all.length) map.fitBounds(all, { padding: [30, 30], maxZoom: 20 });
+  const bmap = map;
+  store.records({ tag: 'drone', kind: 'photo', limit: 60 }).then(recs => { if (map === bmap) addOverviews(window.L, bmap, recs, null, 6); }).catch(() => {});
   $('#bl').innerHTML = S.blocks.length ? S.blocks.map((b, i) => `<button class="rec" data-id="${esc(b.id)}"><span class="swatch" style="background:${esc(blockColor(b, i))};margin-top:5px"></span><span style="flex:1">
     <div class="t">${esc(b.name)}</div><div class="m">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'no outline', b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year)), b.stage_override ? 'Observed: ' + STAGE_NAME[b.stage_override] : ''].filter(Boolean).join(' · '))}</div>
     ${b.notes ? `<div class="snip">${esc(b.notes)}</div>` : ''}</span></button>`).join('') : '<div class="card muted">No blocks yet. Use “Draw a new block” and click the corners of a block on the map.</div>';
@@ -735,9 +739,50 @@ function openReport(preset = null) {
   };
 }
 
+// Today: the latest drone flight at a glance (photo, what it found), so a flight shows up without going looking
+async function droneCard() {
+  const el = $('#droneCard'); if (!el) return;
+  const recs = await store.records({ tag: 'drone', limit: 300 }).catch(() => []);
+  if (!recs.length || !$('#droneCard')) return;
+  const day = recs[0].record_date, flight = recs.filter(r => r.record_date === day);
+  const photos = flight.filter(r => r.kind === 'photo' && r.file_type?.startsWith('image') && !r.tags?.includes('scouting'));
+  const found = await store.records({ tag: 'scouting', from: day, to: day, limit: 200 }).catch(() => []);
+  let pick = photos[0];
+  for (const r of photos.slice(0, 8)) if (isOverview(await droneMeta(r))) { pick = r; break; }
+  const url = pick?.file_path ? await store.fileUrl(pick.file_path).catch(() => '') : '';
+  const kinds = [...new Set(found.map(r => r.title.replace(/^Scouting: /, '').replace(/ \(.*\)$/, '')))];
+  el.innerHTML = `<div class="row" style="margin-bottom:8px"><h3 style="flex:1;margin:0">Latest drone flight</h3><span class="muted small">${esc(fmtDate(day))}</span></div>
+    ${url ? `<button class="dthumb" id="dthumb" aria-label="Open this photo"><img src="${esc(url)}" alt="Drone photo from ${esc(fmtDate(day))}"></button>` : ''}
+    <p class="small" style="margin:8px 0 0">${photos.length} photo${photos.length === 1 ? '' : 's'}${flight.length > photos.length ? ` and ${flight.length - photos.length} other item${flight.length - photos.length === 1 ? '' : 's'}` : ''}${[...new Set(flight.map(r => blockName(r.block_id)).filter(Boolean))].map(n => ' · ' + esc(n)).join('')}.</p>
+    ${found.length ? `<p class="small" style="margin:4px 0 0"><b>${found.length} problem${found.length === 1 ? '' : 's'} flagged:</b> ${esc(kinds.join(', ').toLowerCase())}.</p>` : '<p class="muted small" style="margin:4px 0 0">No problems flagged from this flight yet. Open a photo and tap Flag a problem here.</p>'}
+    <div class="row" style="margin-top:10px"><a class="btn small" href="#drone">Drone map</a>${found.length ? '<a class="btn small" href="#scout">See them on the Scout map</a>' : ''}</div>`;
+  el.hidden = false;
+  $('#dthumb', el)?.addEventListener('click', () => openRecord(pick));
+}
+
 // ---------- DRONE: photos and video from the DJI drone, pinned where they were taken (see js/drone.js)
 const DRONE_TAG = 'drone';
 const ex = r => r.extra || {};   // drone details and flight path live in records.extra
+// Camera details for a drone photo: saved with the entry, or read from the photo itself (cached per entry)
+const metaCache = new Map();
+async function droneMeta(r) {
+  if (ex(r).drone?.pitch != null) return ex(r).drone;
+  if (!r.file_path || !r.file_type?.startsWith('image')) return null;
+  if (!metaCache.has(r.id)) metaCache.set(r.id, store.fileUrl(r.file_path).then(photoMetaFromUrl).catch(() => null));
+  return metaCache.get(r.id);
+}
+// Lays the newest straight-down drone photos onto a map, under everything else; returns the layer group
+function addOverviews(L, m, recs, onClick, max = 12) {
+  const g = L.featureGroup().addTo(m);
+  recs.filter(r => r.file_path && r.lat != null && r.file_type?.startsWith('image')).slice(0, 40).forEach(async r => {
+    const meta = await droneMeta(r);
+    if (!isOverview(meta) || g._shown >= max || !m.hasLayer(g)) return;
+    g._shown = (g._shown || 0) + 1;
+    try { const lyr = await overviewLayer(L, await store.fileUrl(r.file_path), r.lat, r.lon, meta); if (!m.hasLayer(g)) return; if (onClick) lyr.on('click', () => onClick(r)); lyr.addTo(g); lyr.bringToBack(); }
+    catch { /* could not draw this photo; its pin still shows */ }
+  });
+  return g;
+}
 async function renderDrone() {
   main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Drone</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="dimp">Add drone photos or video</button>' : ''}</div>
   <p class="muted" style="margin-top:0">After a flight, download the photos from DJI Fly (or copy them off the SD card) and tap <b>Add drone photos or video</b>. Each photo is pinned where it was taken and filed under the block it shows.</p>
@@ -769,7 +814,7 @@ async function renderDrone() {
   const days = [...new Set(recs.map(r => r.record_date))];
   $('#dfl').innerHTML += days.map(d => `<option value="${esc(d)}">${esc(fmtDate(d))} (${recs.filter(r => r.record_date === d).length})</option>`).join('');
   const L = window.L, m = L && L.map('dmap');
-  let group = null;
+  let group = null, overGroup = null;
   if (m) {
     addBase(L, m, S.settings, toast);
     const hv = homeView(); hv.bounds ? m.fitBounds(hv.bounds, { padding: [30, 30], maxZoom: 19 }) : m.setView(hv.center, 17);
@@ -784,13 +829,7 @@ async function renderDrone() {
     bindRecRows(el, top);
     if (!m) return;
     group?.remove(); group = L.featureGroup().addTo(m);
-    // overview photos underneath the pins, oldest first so the newest is on top (up to 12 at a time)
-    const over = $('#dov').checked ? rows.filter(r => r.file_path && r.lat != null && r.file_type?.startsWith('image') && isOverview(ex(r).drone)).slice(0, 12).reverse() : [];
-    const mine = group;
-    over.forEach(async r => {
-      try { const lyr = await overviewLayer(L, await store.fileUrl(r.file_path), r.lat, r.lon, ex(r).drone); if (group === mine) { lyr.on('click', () => openRecord(r)).addTo(group); lyr.bringToBack(); } }
-      catch { /* photo could not be drawn; its pin still shows */ }
-    });
+    overGroup?.remove(); overGroup = $('#dov').checked ? addOverviews(L, m, rows, openRecord) : null;   // straight-down photos under the pins
     placed.forEach(r => {
       if (ex(r).track?.length > 1) L.polyline(ex(r).track, { color: '#2d6a9f', weight: 3, opacity: .8 }).on('click', () => openRecord(r)).addTo(group);
       if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 7, color: '#fff', weight: 2, fillColor: r.kind === 'video' ? '#2d6a9f' : '#c9a227', fillOpacity: 1 })
