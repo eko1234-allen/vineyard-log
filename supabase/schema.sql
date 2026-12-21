@@ -114,6 +114,8 @@ alter table public.records add column if not exists lat double precision;
 alter table public.records add column if not exists lon double precision;
 -- Drone flight path for a log entry, from DJI's .SRT file: [[lat,lon], ...]
 alter table public.records add column if not exists track jsonb;
+-- Drone camera details for a photo: height above takeoff (m), camera pitch and heading (degrees)
+alter table public.records add column if not exists drone jsonb;
 create index if not exists measurements_block_idx on public.measurements (block_id, metric, measured_on);
 
 -- Daily weather saved by the app each time it loads, so history builds up over the years

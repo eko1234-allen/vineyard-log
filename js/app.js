@@ -4,7 +4,7 @@ import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from 
 import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122101';
 import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122101';
 import { registerApp, fill as installCard } from './install.js?v=2026122101';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight } from './drone.js?v=2026122101';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer } from './drone.js?v=2026122101';
 import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122101';
 
 // ---------- helpers
@@ -229,7 +229,7 @@ async function openRecord(r) {
   ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th><th class="n">Readings</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(fmtNum(m.value))}${m.sd != null ? ` <span class="muted small">± ${esc(fmtNum(m.sd))}</span>` : ''}</td><td>${esc(m.unit)}</td><td class="n muted small">${m.n > 1 ? esc(m.n) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   ${r.lat != null || r.track?.length ? '<div id="rmap" class="spotmap" style="margin-top:12px"></div>' : ''}
   ${media}</div>
-  <div class="df">${canEdit() ? '<button class="btn danger" id="del">Delete</button><span class="spacer"></span><button class="btn primary" id="ed">Edit</button>' : ''}</div>`;
+  <div class="df">${canEdit() ? `<button class="btn danger" id="del">Delete</button><span class="spacer"></span>${r.tags?.includes('drone') && !r.tags.includes('scouting') && r.kind !== 'document' ? '<button class="btn" id="flag">Flag a problem here</button>' : ''}<button class="btn primary" id="ed">Edit</button>` : ''}</div>`;
   dlg.showModal();
   $('#x', dlg).onclick = () => dlg.close();
   if ($('#rmap', dlg) && window.L) {
@@ -241,6 +241,7 @@ async function openRecord(r) {
     pts.length > 1 ? rm.fitBounds(pts, { padding: [20, 20], maxZoom: 20 }) : rm.setView(pts[0], 19);
     setTimeout(() => rm.invalidateSize(), 50);
   }
+  $('#flag', dlg)?.addEventListener('click', () => openReport({ lat: r.lat, lon: r.lon, block_id: r.block_id, date: r.record_date, from: `From “${r.title}”, ${fmtDate(r.record_date)}`, note: `Seen in drone ${r.kind === 'video' ? 'video' : 'photo'} ${r.file_name || r.title}` }));
   const sheet = r.kind === 'measure' && PROTOCOLS.find(p => p.name === r.title);
   $('#ed', dlg)?.addEventListener('click', () => sheet ? openSheet(sheet, r.block_id, { ...r, measurements: ms }) : openEditor({ ...r, measurements: ms }));
   $('#del', dlg)?.addEventListener('click', () => confirmDialog(`Delete “${r.title}”${r.file_name ? ' and its file' : ''}? This can't be undone.`, 'Delete', async () => { await store.deleteRecord(r); toast('Deleted'); route(); }));
@@ -495,7 +496,7 @@ const SIGHTINGS = [
   ['Powdery mildew', 'disease'], ['Botrytis bunch rot', 'disease'], ['Sour rot', 'disease'], ['Downy mildew', 'disease'], ['Phomopsis', 'disease'],
   ['Leafroll or red blotch symptoms', 'disease'], ["Pierce's disease", 'disease'], ['Trunk disease or dieback', 'disease'],
   ['Leafhoppers', 'pest'], ['Spider mites', 'pest'], ['Mealybugs', 'pest'], ['Moths or larvae', 'pest'], ['Sharpshooters', 'pest'],
-  ['Birds or wildlife damage', 'pest'], ['Frost, hail or sunburn damage', 'damage'], ['Water stress (wilting)', 'damage'], ['Nutrient symptoms (yellowing)', 'damage'], ['Other', 'other'],
+  ['Birds or wildlife damage', 'pest'], ['Weeds or unwanted grasses', 'weed'], ['Missing or dead vines', 'damage'], ['Frost, hail or sunburn damage', 'damage'], ['Water stress (wilting)', 'damage'], ['Nutrient symptoms (yellowing)', 'damage'], ['Other', 'other'],
 ];
 const SEVERITY = [['Light', 15, 'A few leaves or clusters'], ['Moderate', 45, 'Easy to find on many vines'], ['Heavy', 85, 'On most vines here']];
 const REPORT = 'Field report: ';
@@ -507,7 +508,7 @@ async function loadHeat() {
 }
 
 function renderScout() {
-  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Scout map</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="rep">Report what I see</button>' : ''}</div>
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Scout map</h2><span class="spacer"></span>${canEdit() ? '<button class="btn" id="fimp">Import findings</button><button class="btn primary" id="rep">Report what I see</button>' : ''}</div>
   <p class="muted" style="margin-top:0">Walking the rows and see mildew, rot, mites or damage? Tap <b>Report what I see</b>, take a photo, and it lands on this map where you're standing. Over time the heat shows where pressure keeps showing up.</p>
   <div class="grid2"><div><div id="smap" class="smap"></div></div><div class="stack">
     <section class="card"><div class="f2"><div><label for="hm" style="margin-top:0">What</label><select id="hm"><option value="">Everything</option></select></div>
@@ -517,6 +518,7 @@ function renderScout() {
     <section class="card"><h3>Latest reports</h3><div class="reclist" id="slist"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
   $('#rep')?.addEventListener('click', () => openReport());
+  $('#fimp')?.addEventListener('click', openFindingsImport);
   const L = window.L; if (!L) { $('#smap').innerHTML = '<p class="muted" style="padding:16px">The map could not load. Check your connection.</p>'; return; }
   const m = L.map('smap'); addBase(L, m, S.settings, toast);
   const hv = homeView(); hv.bounds ? m.fitBounds(hv.bounds, { padding: [30, 30], maxZoom: 19 }) : m.setView(hv.center, 17);
@@ -567,16 +569,84 @@ async function setupHeat(m) {
   draw();
 }
 
-function openReport() {
+// Findings file (for example from Claude's review of drone photos) -> Scout map points.
+// CSV columns: date, lat, lon, block, problem, severity (light/moderate/heavy), species (for weeds), note, photo. A JSON list with the same keys works too.
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true; else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const head = (rows.shift() || []).map(h => h.trim().toLowerCase());
+  return rows.filter(r => r.some(c => c.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+}
+function findingFrom(o) {
+  const lat = parseFloat(o.lat ?? o.latitude), lon = parseFloat(o.lon ?? o.lng ?? o.longitude);
+  const raw = String(o.problem ?? o.what ?? '').trim(), low = raw.toLowerCase();
+  const match = SIGHTINGS.find(([n]) => n.toLowerCase() === low) || (/weed|grass|thistle|bindweed|nutsedge|mare'?s ?tail|ryegrass/.test(low) && SIGHTINGS.find(x => x[1] === 'weed'))
+    || (/missing|dead vine|gap/.test(low) && SIGHTINGS.find(x => x[0].startsWith('Missing'))) || SIGHTINGS.find(([n]) => low && (n.toLowerCase().includes(low) || low.includes(n.toLowerCase().split(' ')[0])));
+  const sv = String(o.severity ?? '').toLowerCase();
+  const sev = SEVERITY.find(([n]) => n.toLowerCase() === sv) || (Number.isFinite(parseFloat(sv)) ? SEVERITY.reduce((a, b) => Math.abs(b[1] - parseFloat(sv)) < Math.abs(a[1] - parseFloat(sv)) ? b : a) : SEVERITY[0]);
+  const ll = Number.isFinite(lat) && Number.isFinite(lon) ? [lat, lon] : null;
+  const block = S.blocks.find(b => b.name.toLowerCase() === String(o.block || '').trim().toLowerCase()) || (ll && S.blocks.find(b => b.polygon?.length > 2 && inPoly(ll, b.polygon))) || null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(o.date || '') ? o.date : todayStr();
+  const what = match ? match[0] : 'Other';
+  return { ll, block, date, what, kind: match ? match[1] : 'other', sev, note: [match && match[0].toLowerCase() === low ? '' : raw, o.species ? 'Species: ' + o.species : '', o.note, o.photo ? 'Photo: ' + o.photo : ''].filter(Boolean).join('\n'), ok: !!(ll || block) && !!raw };
+}
+function openFindingsImport() {
+  let list = [];
+  dlg.innerHTML = `<form id="ff2" method="dialog"><div class="dh"><h3 style="flex:1">Import findings</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
+    <p class="muted small" style="margin-top:0">Pick a findings file (CSV or JSON), such as the one Claude makes after reviewing your drone photos. Each finding becomes a point on the Scout map.
+    Columns: date, lat, lon, block, problem, severity, species, note, photo.</p>
+    <input type="file" id="ffile" accept=".csv,.json,text/csv,application/json">
+    <div id="flist" class="reclist" style="margin-top:10px"></div><p id="fmsg" class="muted small"></p></div>
+    <div class="df"><button class="btn primary" id="fsave" disabled>Add to map</button></div></form>`;
+  dlg.showModal();
+  $('#x', dlg).onclick = () => dlg.close();
+  $('#ffile', dlg).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const text = await f.text();
+      const raw = /^\s*[[{]/.test(text) ? [].concat(JSON.parse(text).findings || JSON.parse(text)) : parseCsv(text);
+      list = raw.map(findingFrom);
+    } catch (err) { $('#fmsg', dlg).textContent = 'Could not read that file: ' + err.message; return; }
+    const good = list.filter(x => x.ok);
+    $('#flist', dlg).innerHTML = list.map(x => `<div class="card" style="padding:8px 12px;margin:0${x.ok ? '' : ';opacity:.55'}"><b>${esc(x.what)}</b> <span class="muted small">(${esc(x.sev[0].toLowerCase())})</span>
+      <div class="muted small">${esc([fmtDate(x.date), x.block?.name, x.ll ? 'map spot' : 'block only', x.ok ? '' : 'skipped: needs a problem and a spot or block'].filter(Boolean).join(' · '))}</div>${x.note ? `<div class="small">${esc(x.note)}</div>` : ''}</div>`).join('');
+    $('#fmsg', dlg).textContent = `${good.length} of ${list.length} finding${list.length === 1 ? '' : 's'} ready.`;
+    $('#fsave', dlg).disabled = !good.length;
+  };
+  $('#ff2', dlg).onsubmit = async e => {
+    e.preventDefault(); $('#fsave', dlg).disabled = true;
+    let n = 0;
+    try {
+      for (const x of list.filter(x => x.ok)) {
+        $('#fmsg', dlg).textContent = `Saving ${++n}…`;
+        await store.saveRecord({ kind: 'photo', record_date: x.date, block_id: x.block?.id || null, title: `Scouting: ${x.what} (${x.sev[0].toLowerCase()})`,
+          body: x.note || null, tags: ['scouting', x.kind, 'imported'], lat: x.ll?.[0] ?? null, lon: x.ll?.[1] ?? null,
+          measurements: [{ metric: REPORT + x.what, value: x.sev[1], unit: '% (estimated)', category: 'pests', note: x.sev[0] }] }, null);
+      }
+      dlg.close(); toast(`Added ${n} finding${n === 1 ? '' : 's'} to the map`); route();
+    } catch (err) { $('#fmsg', dlg).textContent = `Saved ${n - 1}; then: ${err.message}`; $('#fsave', dlg).disabled = false; }
+  };
+}
+
+// preset (from a drone photo): { lat, lon, block_id, note, date } puts the report at the photo's spot instead of where you're standing
+function openReport(preset = null) {
   let spot = null;
   dlg.innerHTML = `<form id="rf" method="dialog"><div class="dh"><h3 style="flex:1">Report what I see</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
-    <label for="rph" style="margin-top:0">1. Take a photo</label><input type="file" id="rph" accept="image/*" capture="environment">
+    ${preset ? `<p class="muted small" style="margin-top:0">${esc(preset.from || 'From a drone photo')}. The photo is already saved; this adds the problem to the Scout map.</p><input type="file" id="rph" hidden>`
+      : '<label for="rph" style="margin-top:0">1. Take a photo</label><input type="file" id="rph" accept="image/*" capture="environment">'}
     <label for="rw">2. What is it?</label><select id="rw" required><option value="">Choose…</option>${SIGHTINGS.map(([n]) => `<option>${esc(n)}</option>`).join('')}</select>
     <label>3. How bad?</label><div class="sev">${SEVERITY.map(([n, v, d], i) => `<label class="sevopt"><input type="radio" name="sev" value="${v}"${i === 0 ? ' checked' : ''}><b>${esc(n)}</b><span class="muted small">${esc(d)}</span></label>`).join('')}</div>
     <label>4. Where</label><div class="muted small" id="spottxt">Finding your location…</div><div id="spotmap" class="spotmap" style="margin-top:6px"></div>
     <p class="muted small" style="margin:4px 0 0">Tap the map to move the spot if it's off.</p>
     <label for="rb">Block</label><select id="rb"><option value="">Not in a block</option>${S.blocks.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>
-    <label for="rn">Notes (optional)</label><textarea id="rn" rows="2" placeholder="e.g. row 12, on the west side of the clusters"></textarea>
+    <label for="rn">Notes (optional)</label><textarea id="rn" rows="2" placeholder="e.g. row 12, on the west side of the clusters">${esc(preset?.note || '')}</textarea>
     <p id="rmsg" class="muted small"></p></div>
     <div class="df"><button class="btn primary" id="rsave">Save report</button></div></form>`;
   dlg.showModal();
@@ -596,7 +666,9 @@ function openReport() {
     sm.on('click', e => setSpot([+e.latlng.lat.toFixed(7), +e.latlng.lng.toFixed(7)], 'Spot set on the map.'));
     setTimeout(() => sm.invalidateSize(), 50);
   }
-  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(pos => {
+  if (preset?.lat != null) { setSpot([preset.lat, preset.lon], 'Using where the drone photo was taken. Tap the map to move it onto the problem.'); sm?.setView([preset.lat, preset.lon], 19); if (preset.block_id) $('#rb', dlg).value = preset.block_id; }
+  else if (preset) { $('#spottxt', dlg).textContent = 'This photo has no map spot. Tap the map where the problem is.'; if (preset.block_id) $('#rb', dlg).value = preset.block_id; }
+  else if (navigator.geolocation) navigator.geolocation.getCurrentPosition(pos => {
     const ll = [+pos.coords.latitude.toFixed(7), +pos.coords.longitude.toFixed(7)];
     setSpot(ll, `Using your location (within about ${Math.round(pos.coords.accuracy * 3.28)} ft).`); sm?.setView(ll, 19);
   }, () => $('#spottxt', dlg).textContent = 'Could not get your location. Tap the map where you are.', { enableHighAccuracy: true, timeout: 20000 });
@@ -607,8 +679,8 @@ function openReport() {
     const sev = Number(dlg.querySelector('input[name=sev]:checked').value), sevName = SEVERITY.find(x => x[1] === sev)[0];
     const file = $('#rph', dlg).files[0];
     const kind = SIGHTINGS.find(x => x[0] === what)[1];
-    const rec = { kind: 'photo', record_date: todayStr(), block_id: $('#rb', dlg).value || null, title: `Scouting: ${what} (${sevName.toLowerCase()})`,
-      body: $('#rn', dlg).value.trim() || null, tags: ['scouting', kind], lat: spot?.[0] ?? null, lon: spot?.[1] ?? null,
+    const rec = { kind: 'photo', record_date: preset?.date || todayStr(), block_id: $('#rb', dlg).value || null, title: `Scouting: ${what} (${sevName.toLowerCase()})`,
+      body: $('#rn', dlg).value.trim() || null, tags: ['scouting', kind, ...(preset ? ['drone'] : [])], lat: spot?.[0] ?? null, lon: spot?.[1] ?? null,
       measurements: [{ metric: REPORT + what, value: sev, unit: '% (estimated)', category: 'pests', note: sevName }] };
     $('#rsave', dlg).disabled = true;
     try {
@@ -625,12 +697,13 @@ async function renderDrone() {
   <p class="muted" style="margin-top:0">After a flight, download the photos from DJI Fly (or copy them off the SD card) and tap <b>Add drone photos or video</b>. Each photo is pinned where it was taken and filed under the block it shows.</p>
   <div class="grid2"><div><div id="dmap" class="smap"></div></div><div class="stack">
     <section class="card"><label for="dfl" style="margin-top:0">Flight</label><select id="dfl"><option value="">All flights</option></select>
+      <label class="small" style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="dov" checked style="width:auto;min-height:0;margin:0">Lay straight-down photos on the map</label>
       <p class="muted small" id="dmsg" style="margin-bottom:0">Loading…</p></section>
     <section class="card"><h3>Photos and video</h3><div class="reclist" id="dlist"><p class="muted small">Loading…</p></div></section>
     <section class="card small muted"><h3 style="color:var(--ink)">Flight settings that work well</h3>
       <ul style="margin:0;padding-left:18px"><li>Photos in <b>JPEG</b>, 12 MP (RAW files are too big to store).</li>
       <li>Flyovers: just above the vines (about 10–20 ft over the canopy), camera tilted 30–45° down toward the row. Keep obstacle avoidance on.</li>
-      <li>Whole-block overview: 150–200 ft up, camera straight down.</li>
+      <li>Whole-block overview: 150–200 ft up, camera straight down (90°). These photos are laid onto the map so you can see the actual rows, give or take about 10 ft.</li>
       <li>Open a photo and tap its file name to zoom in on the full-size picture.</li>
       <li>Mildew, mites and rot hide under the canopy: use the drone to spot where to look, then check on foot with <b>Scout</b>.</li>
       <li>Video: turn on <b>Video Subtitles</b> in DJI Fly camera settings, then add the .SRT file with the video to save its flight path.</li>
@@ -657,6 +730,13 @@ async function renderDrone() {
     bindRecRows(el, top);
     if (!m) return;
     group?.remove(); group = L.featureGroup().addTo(m);
+    // overview photos underneath the pins, oldest first so the newest is on top (up to 12 at a time)
+    const over = $('#dov').checked ? rows.filter(r => r.file_path && r.lat != null && r.file_type?.startsWith('image') && isOverview(r.drone)).slice(0, 12).reverse() : [];
+    const mine = group;
+    over.forEach(async r => {
+      try { const lyr = await overviewLayer(L, await store.fileUrl(r.file_path), r.lat, r.lon, r.drone); if (group === mine) { lyr.on('click', () => openRecord(r)).addTo(group); lyr.bringToBack(); } }
+      catch { /* photo could not be drawn; its pin still shows */ }
+    });
     placed.forEach(r => {
       if (r.track?.length > 1) L.polyline(r.track, { color: '#2d6a9f', weight: 3, opacity: .8 }).on('click', () => openRecord(r)).addTo(group);
       if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 7, color: '#fff', weight: 2, fillColor: r.kind === 'video' ? '#2d6a9f' : '#c9a227', fillOpacity: 1 })
@@ -664,7 +744,7 @@ async function renderDrone() {
     });
     if (day && placed.length) m.fitBounds(group.getBounds(), { padding: [30, 30], maxZoom: 20 });
   };
-  $('#dfl').onchange = draw;
+  $('#dfl').onchange = draw; $('#dov').onchange = draw;
   draw();
 }
 
@@ -746,7 +826,8 @@ function openDroneImport() {
         const rec = { kind: it.kind === 'video' ? 'video' : it.kind === 'path' ? 'document' : 'photo', record_date: it.date || todayStr(), block_id: it.block_id,
           title: `${what}${bname ? ' – ' + bname : ''}`, body: body.filter(Boolean).join('\n'),
           tags: [...new Set([DRONE_TAG, 'flight-' + (it.date || todayStr()), ...extra])],
-          lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, ...(it.track?.length ? { track: it.track } : {}) };
+          lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, ...(it.track?.length ? { track: it.track } : {}),
+          ...(it.height_m != null || it.pitch != null ? { drone: { height_m: it.height_m ?? null, pitch: it.pitch ?? null, heading: it.heading ?? null } } : {}) };
         say(file ? 'Uploading…' : 'Saving…');
         const sv = await store.saveRecord(rec, file, () => say('Uploading…'));
         noTrack ||= !!sv?._noTrack; noSpot ||= !!sv?._noSpot;

@@ -253,3 +253,26 @@ export async function posterFrame(file) {
 
 export const fmtDuration = s => s == null ? '' : s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')} long` : `${Math.round(s)} s long`;
 export const fmtHeight = m => m == null || !Number.isFinite(m) ? '' : `${Math.round(m * 3.281)} ft up`;
+
+// ---------- straight-down (overview) photos laid onto the map
+// Works out the ground a photo covers from the drone's spot, height above takeoff and heading,
+// turns the picture so north is up, and returns a Leaflet image layer. Accurate to roughly 10 ft:
+// drone GPS and height are not survey-grade, and the ground is assumed level with the takeoff spot.
+const DIAG_35MM = 43.27, FOCAL_35MM = 24;   // DJI Mini 5 Pro main camera: 24 mm equivalent
+export const isOverview = m => m && Number.isFinite(m.pitch) && m.pitch <= -75 && Number.isFinite(m.height_m) && m.height_m > 3;
+export async function overviewLayer(L, url, lat, lon, m) {
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = url;
+  await img.decode();
+  const ang = Math.atan2(img.naturalHeight, img.naturalWidth);
+  const wEq = DIAG_35MM * Math.cos(ang), hEq = DIAG_35MM * Math.sin(ang);
+  const W = m.height_m * wEq / FOCAL_35MM, H = m.height_m * hEq / FOCAL_35MM;   // ground size in meters
+  const yaw = ((m.heading || 0) % 360) * Math.PI / 180, c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+  const W2 = W * c + H * s, H2 = W * s + H * c;
+  const px = Math.min(2048 / Math.max(W2, H2), img.naturalWidth / W);   // pixels per meter
+  const cv = document.createElement('canvas'); cv.width = Math.round(W2 * px); cv.height = Math.round(H2 * px);
+  const g = cv.getContext('2d'); g.translate(cv.width / 2, cv.height / 2); g.rotate(yaw);
+  g.drawImage(img, -W * px / 2, -H * px / 2, W * px, H * px);
+  const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));   // PNG keeps the corners outside the photo see-through
+  const dLat = H2 / 2 / 111320, dLon = W2 / 2 / (111320 * Math.cos(lat * Math.PI / 180));
+  return L.imageOverlay(URL.createObjectURL(blob), [[lat - dLat, lon - dLon], [lat + dLat, lon + dLon]], { opacity: 0.95, interactive: true });
+}
