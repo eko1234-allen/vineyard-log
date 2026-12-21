@@ -1,10 +1,11 @@
-import { store } from './data.js?v=2026121901';
-import { loadWeather, WMO } from './weather.js?v=2026121901';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026121901';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026121901';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026121901';
-import { registerApp, fill as installCard } from './install.js?v=2026121901';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026121901';
+import { store } from './data.js?v=2026122101';
+import { loadWeather, WMO } from './weather.js?v=2026122101';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage } from './guide.js?v=2026122101';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122101';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122101';
+import { registerApp, fill as installCard } from './install.js?v=2026122101';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight } from './drone.js?v=2026122101';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122101';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -118,7 +119,7 @@ function route() {
   const page = (location.hash || '#today').slice(1);
   document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   S.charts.forEach(c => c.destroy()); S.charts = [];
-  ({ today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, blocks: renderBlocks, data: renderData }[page] || renderToday)();
+  ({ today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData }[page] || renderToday)();
 }
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';
@@ -226,10 +227,20 @@ async function openRecord(r) {
   ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
   ${r.body ? `<p class="pre">${esc(r.body)}</p>` : ''}
   ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th><th class="n">Readings</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(fmtNum(m.value))}${m.sd != null ? ` <span class="muted small">± ${esc(fmtNum(m.sd))}</span>` : ''}</td><td>${esc(m.unit)}</td><td class="n muted small">${m.n > 1 ? esc(m.n) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${r.lat != null || r.track?.length ? '<div id="rmap" class="spotmap" style="margin-top:12px"></div>' : ''}
   ${media}</div>
   <div class="df">${canEdit() ? '<button class="btn danger" id="del">Delete</button><span class="spacer"></span><button class="btn primary" id="ed">Edit</button>' : ''}</div>`;
   dlg.showModal();
   $('#x', dlg).onclick = () => dlg.close();
+  if ($('#rmap', dlg) && window.L) {
+    const L = window.L, rm = L.map($('#rmap', dlg)); addBase(L, rm, S.settings, toast);
+    S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .06, interactive: false }).addTo(rm));
+    const pts = r.track?.length ? r.track : [[r.lat, r.lon]];
+    if (pts.length > 1) L.polyline(pts, { color: '#2d6a9f', weight: 3 }).addTo(rm);
+    if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 8, color: '#fff', weight: 2, fillColor: '#c2621b', fillOpacity: 1 }).addTo(rm);
+    pts.length > 1 ? rm.fitBounds(pts, { padding: [20, 20], maxZoom: 20 }) : rm.setView(pts[0], 19);
+    setTimeout(() => rm.invalidateSize(), 50);
+  }
   const sheet = r.kind === 'measure' && PROTOCOLS.find(p => p.name === r.title);
   $('#ed', dlg)?.addEventListener('click', () => sheet ? openSheet(sheet, r.block_id, { ...r, measurements: ms }) : openEditor({ ...r, measurements: ms }));
   $('#del', dlg)?.addEventListener('click', () => confirmDialog(`Delete “${r.title}”${r.file_name ? ' and its file' : ''}? This can't be undone.`, 'Delete', async () => { await store.deleteRecord(r); toast('Deleted'); route(); }));
@@ -604,6 +615,150 @@ function openReport() {
       const sv = await store.saveRecord(rec, file || null, x => $('#rmsg', dlg).textContent = x);
       dlg.close(); toast(sv?._noSpot ? 'Saved, but the map spot needs the database update first' : 'Report saved', sv?._noSpot ? 5000 : 2600); route();
     } catch (err) { $('#rmsg', dlg).textContent = 'Could not save: ' + err.message; $('#rsave', dlg).disabled = false; }
+  };
+}
+
+// ---------- DRONE: photos and video from the DJI drone, pinned where they were taken (see js/drone.js)
+const DRONE_TAG = 'drone';
+async function renderDrone() {
+  main.innerHTML = demoBanner() + `<div class="row" style="margin-bottom:6px"><h2>Drone</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="dimp">Add drone photos or video</button>' : ''}</div>
+  <p class="muted" style="margin-top:0">After a flight, download the photos from DJI Fly (or copy them off the SD card) and tap <b>Add drone photos or video</b>. Each photo is pinned where it was taken and filed under the block it shows.</p>
+  <div class="grid2"><div><div id="dmap" class="smap"></div></div><div class="stack">
+    <section class="card"><label for="dfl" style="margin-top:0">Flight</label><select id="dfl"><option value="">All flights</option></select>
+      <p class="muted small" id="dmsg" style="margin-bottom:0">Loading…</p></section>
+    <section class="card"><h3>Photos and video</h3><div class="reclist" id="dlist"><p class="muted small">Loading…</p></div></section>
+    <section class="card small muted"><h3 style="color:var(--ink)">Flight settings that work well</h3>
+      <ul style="margin:0;padding-left:18px"><li>Photos in <b>JPEG</b>, 12 MP (RAW files are too big to store).</li>
+      <li>Flyovers: just above the vines (about 10–20 ft over the canopy), camera tilted 30–45° down toward the row. Keep obstacle avoidance on.</li>
+      <li>Whole-block overview: 150–200 ft up, camera straight down.</li>
+      <li>Open a photo and tap its file name to zoom in on the full-size picture.</li>
+      <li>Mildew, mites and rot hide under the canopy: use the drone to spot where to look, then check on foot with <b>Scout</b>.</li>
+      <li>Video: turn on <b>Video Subtitles</b> in DJI Fly camera settings, then add the .SRT file with the video to save its flight path.</li>
+      <li>No map spot? Pick the files through <b>Choose File</b> (Files app) rather than the photo library, which can remove the location.</li></ul></section>
+  </div></div>`;
+  $('#dimp')?.addEventListener('click', openDroneImport);
+  const recs = await store.records({ tag: DRONE_TAG, limit: 2000 }).catch(() => []);
+  if (!$('#dlist')) return;
+  const days = [...new Set(recs.map(r => r.record_date))];
+  $('#dfl').innerHTML += days.map(d => `<option value="${esc(d)}">${esc(fmtDate(d))} (${recs.filter(r => r.record_date === d).length})</option>`).join('');
+  const L = window.L, m = L && L.map('dmap');
+  let group = null;
+  if (m) {
+    addBase(L, m, S.settings, toast);
+    const hv = homeView(); hv.bounds ? m.fitBounds(hv.bounds, { padding: [30, 30], maxZoom: 19 }) : m.setView(hv.center, 17);
+    S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fill: false, interactive: false }).addTo(m));
+  } else $('#dmap').innerHTML = '<p class="muted" style="padding:16px">The map could not load. Check your connection.</p>';
+  const draw = () => {
+    const day = $('#dfl').value, rows = day ? recs.filter(r => r.record_date === day) : recs;
+    const placed = rows.filter(r => r.lat != null || r.track?.length);
+    $('#dmsg').textContent = !recs.length ? 'No drone photos yet.' : `${rows.length} item${rows.length === 1 ? '' : 's'}, ${placed.length} on the map.`;
+    const el = $('#dlist'), top = rows.slice(0, 60);
+    el.innerHTML = top.length ? top.map(recRow).join('') + (rows.length > 60 ? `<p class="muted small">Showing 60 of ${rows.length}. Pick a flight above, or tap a pin.</p>` : '') : '<p class="muted small">Nothing here yet.</p>';
+    bindRecRows(el, top);
+    if (!m) return;
+    group?.remove(); group = L.featureGroup().addTo(m);
+    placed.forEach(r => {
+      if (r.track?.length > 1) L.polyline(r.track, { color: '#2d6a9f', weight: 3, opacity: .8 }).on('click', () => openRecord(r)).addTo(group);
+      if (r.lat != null) L.circleMarker([r.lat, r.lon], { radius: 7, color: '#fff', weight: 2, fillColor: r.kind === 'video' ? '#2d6a9f' : '#c9a227', fillOpacity: 1 })
+        .bindTooltip(esc(r.title)).on('click', () => openRecord(r)).addTo(group);
+    });
+    if (day && placed.length) m.fitBounds(group.getBounds(), { padding: [30, 30], maxZoom: 20 });
+  };
+  $('#dfl').onchange = draw;
+  draw();
+}
+
+function openDroneImport() {
+  let items = [];
+  const cloud = store.mode === 'cloud';
+  dlg.innerHTML = `<form id="df" method="dialog"><div class="dh"><h3 style="flex:1">Add drone photos or video</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
+    <label for="dfiles" style="margin-top:0">Pick the photos, videos (and .SRT files) from one or more flights</label>
+    <input type="file" id="dfiles" multiple accept="image/*,video/*,.srt,.SRT,.dng,.DNG">
+    <fieldset id="dps" style="border:0;padding:0;margin:10px 0 0"><legend class="small" style="font-weight:600">Photo size</legend><div class="sev" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+      <label class="sevopt"><input type="radio" name="dps" value="full" checked><b>Full resolution</b><span class="muted small">Best for zooming in on problems. About 50 photos per GB at 50 MP.</span></label>
+      <label class="sevopt"><input type="radio" name="dps" value="small"><b>Smaller</b><span class="muted small">For overviews. About 250 photos per GB.</span></label></div></fieldset>
+    <div id="ditems" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"></div>
+    <label for="dnote">Notes for all of these (optional)</label><textarea id="dnote" rows="2" placeholder="e.g. after the storm, checking for washouts"></textarea>
+    <label for="dtags">Extra tags (comma separated)</label><input id="dtags" placeholder="e.g. canopy, frost">
+    <p id="dmsg2" class="muted small"></p></div>
+    <div class="df"><button class="btn primary" id="dsave" disabled>Save</button></div></form>`;
+  dlg.showModal();
+  let busy = false;
+  $('#x', dlg).onclick = () => { if (!busy || confirm('Stop saving? Items already saved stay saved.')) { busy = false; dlg.close(); } };
+  const blockOpts = id => `<option value="">Not in a block</option>${S.blocks.map(b => `<option value="${esc(b.id)}"${id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}`;
+  const show = () => {
+    const ok = items.filter(it => it.plan.ok);
+    $('#ditems', dlg).innerHTML = items.map((it, i) => `<div class="card" style="padding:10px 12px;margin:0" data-i="${i}">
+      <div class="row" style="gap:8px"><b style="flex:1;word-break:break-all">${esc(it.name)}</b><span class="muted small">${fmtSize(it.size)}</span></div>
+      <div class="muted small">${esc([it.kind === 'path' ? 'Flight path' : it.kind === 'video' ? 'Video' : it.kind === 'photo' ? 'Photo' : '', fmtDate(it.date),
+        it.lat != null ? (it.track?.length > 1 ? `flight path, ${it.track.length} points` : 'map spot found') : 'no map spot in this file', fmtHeight(it.height_m), it.kind !== 'photo' ? fmtDuration(it.seconds) : '', it.srt ? 'with ' + it.srt : ''].filter(Boolean).join(' · '))}</div>
+      ${it.plan.ok ? `<div class="f2"><div><label class="small" style="margin-top:6px">Block</label><select class="dib">${blockOpts(it.block_id)}</select></div>
+        <div><label class="small" style="margin-top:6px">Date</label><input type="date" class="did" value="${esc(it.date || todayStr())}"></div></div>` : ''}
+      <div class="small" style="margin-top:6px;color:${it.plan.ok ? 'var(--muted)' : 'var(--red)'}">${esc(it.plan.text)}</div>
+      <div class="small dist" style="margin-top:4px;font-weight:600"></div></div>`).join('');
+    dlg.querySelectorAll('[data-i]').forEach(card => {
+      const it = items[card.dataset.i];
+      card.querySelector('.dib')?.addEventListener('change', e => it.block_id = e.target.value || null);
+      card.querySelector('.did')?.addEventListener('change', e => it.date = e.target.value);
+    });
+    $('#dsave', dlg).disabled = !ok.length;
+    $('#dsave', dlg).textContent = ok.length ? `Save ${ok.length} item${ok.length === 1 ? '' : 's'}` : 'Save';
+  };
+  const photoSize = () => dlg.querySelector('input[name=dps]:checked')?.value || 'full';
+  dlg.querySelectorAll('input[name=dps]').forEach(r => r.onchange = () => { items.forEach(it => { if (!it.saved) it.plan = planFor(it, cloud, photoSize()); }); show(); });
+  $('#dfiles', dlg).onchange = async e => {
+    $('#dmsg2', dlg).textContent = 'Reading the files…';
+    items = await readFootage(e.target.files);
+    items.forEach(it => { it.plan = planFor(it, cloud, photoSize()); it.block_id = blockFor(S.blocks, it)?.id || null; });
+    $('#dmsg2', dlg).textContent = items.length ? '' : 'No files picked.';
+    show();
+  };
+  $('#df', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const todo = items.filter(it => it.plan.ok && !it.saved);
+    const note = $('#dnote', dlg).value.trim(), extra = $('#dtags', dlg).value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    busy = true; $('#dsave', dlg).disabled = true; $('#dfiles', dlg).disabled = true;
+    let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+    let saved = 0, failed = 0, noTrack = false, noSpot = false;
+    for (const it of todo) {
+      if (!busy) break;
+      const st = dlg.querySelector(`[data-i="${items.indexOf(it)}"] .dist`);
+      const say = t => { if (st) st.textContent = t; };
+      try {
+        let file = it.file, body = [note];
+        if (it.plan.shrink && it.kind === 'photo') { say('Making a smaller copy…'); file = await shrinkPhoto(it.file, it.plan.full); }
+        if (it.plan.shrink && it.kind === 'video') {
+          try {
+            const r = await shrinkVideo(it.file, p => say(`Shrinking… ${Math.round(p * 100)}%`));
+            file = r.file; it.seconds ??= r.seconds;
+          } catch (err) {
+            say('Could not shrink here; saving a still frame instead…');
+            file = await posterFrame(it.file).catch(() => null);
+            body.push(`Video not stored (${err.message}). A still frame was saved instead.`);
+          }
+        }
+        const bname = blockName(it.block_id);
+        const what = it.kind === 'video' ? 'Drone video' : it.kind === 'path' ? 'Drone flight path' : 'Drone photo';
+        body.push(`Original file: ${it.name} (${fmtSize(it.size)})${file && file !== it.file ? ', kept on the SD card or phone; this is a smaller copy' : ''}.`);
+        if (it.height_m != null) body.push(`Height above takeoff: ${Math.round(it.height_m * 3.281)} ft.`);
+        if (it.pitch != null) body.push(`Camera angle: ${Math.round(Math.abs(it.pitch))}° down${it.heading != null ? `, facing ${Math.round((it.heading + 360) % 360)}°` : ''}.`);
+        if (it.kind !== 'photo' && it.seconds) body.push(`Length: ${fmtDuration(it.seconds).replace(' long', '')}.`);
+        const rec = { kind: it.kind === 'video' ? 'video' : it.kind === 'path' ? 'document' : 'photo', record_date: it.date || todayStr(), block_id: it.block_id,
+          title: `${what}${bname ? ' – ' + bname : ''}`, body: body.filter(Boolean).join('\n'),
+          tags: [...new Set([DRONE_TAG, 'flight-' + (it.date || todayStr()), ...extra])],
+          lat: it.lat != null ? +(+it.lat).toFixed(7) : null, lon: it.lon != null ? +(+it.lon).toFixed(7) : null, ...(it.track?.length ? { track: it.track } : {}) };
+        say(file ? 'Uploading…' : 'Saving…');
+        const sv = await store.saveRecord(rec, file, () => say('Uploading…'));
+        noTrack ||= !!sv?._noTrack; noSpot ||= !!sv?._noSpot;
+        it.saved = true; saved++; say('Saved ✓');
+      } catch (err) { failed++; say('Could not save: ' + err.message); }
+    }
+    try { await lock?.release(); } catch {}
+    busy = false;
+    const msg = `Saved ${saved} of ${todo.length}.` + (failed ? ` ${failed} could not be saved; see the notes above.` : '')
+      + (noSpot ? ' Map spots need the database update first.' : noTrack ? ' Flight paths need the database update first.' : '');
+    if (!failed) { dlg.close(); toast(msg, noSpot || noTrack ? 6000 : 3000); route(); }
+    else { $('#dmsg2', dlg).textContent = msg; $('#dsave', dlg).disabled = false; $('#dsave', dlg).textContent = 'Try the rest again'; }
   };
 }
 

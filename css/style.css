@@ -106,7 +106,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 @media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}.filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.filters input[type=search]{grid-column:1/-1}}
 @media(max-width:600px){
   nav.tabs{position:fixed;bottom:0;left:0;right:0;justify-content:space-around;background:var(--vine-deep);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30}
-  nav.tabs a{font-size:14px;padding:10px 8px}
+  nav.tabs a{font-size:13px;padding:10px 4px}
   #userBox{display:none}
   .f2{grid-template-columns:minmax(0,1fr)}
   .mrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px}.mrow .unit{display:none}

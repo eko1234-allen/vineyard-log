@@ -1,6 +1,6 @@
 // Data layer. Uses Supabase when js/config.js has keys; otherwise a local demo
 // store in this browser (for trying the app out before Supabase is set up).
-import { CONFIG } from './config.js?v=2026121901';
+import { CONFIG } from './config.js?v=2026122101';
 
 const BUCKET = 'vineyard-files';
 const uid = () => crypto.randomUUID();
@@ -48,9 +48,14 @@ function supabaseStore() {
       }
       const { measurements = [], ...row } = rec;
       let up = await sb.from('records').upsert(row).select().single();
-      // Map spots need the lat/lon columns (see supabase/schema.sql); save without them until that SQL is run.
+      // Drone flight paths need the track column, and map spots the lat/lon columns (see supabase/schema.sql):
+      // save without them until that SQL is run.
+      if (up.error && /column|schema cache/i.test(up.error.message) && 'track' in row) {
+        const { track, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
+        if (!up.error) up.data._noTrack = true;
+      }
       if (up.error && /column|schema cache/i.test(up.error.message) && ('lat' in row || 'lon' in row)) {
-        const { lat, lon, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
+        const { lat, lon, track, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
         if (!up.error) up.data._noSpot = true;
       }
       const saved = chk(up);
