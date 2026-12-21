@@ -39,3 +39,29 @@ export function fill() {
   });
   el.querySelector('#noInstall').addEventListener('click', () => { try { localStorage.setItem(KEY, '1'); } catch {} el.hidden = true; });
 }
+
+// "Update now" bar, like the garden log's. version.json holds the newest release stamp;
+// this copy of the app knows its own from the ?v= it was loaded with. Bump both on every release.
+const RUNNING = new URL(import.meta.url).searchParams.get('v');
+async function checkUpdate() {
+  if (!RUNNING || document.getElementById('updbar')) return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const { version } = await r.json();
+    if (!version || version <= RUNNING) return;
+    const bar = document.createElement('div');
+    bar.id = 'updbar'; bar.className = 'updbar'; bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>A new version of Vineyard Log is ready.</span><button class="btn primary small" type="button">Update now</button>';
+    bar.querySelector('button').onclick = async () => {
+      bar.querySelector('button').disabled = true; bar.querySelector('span').textContent = 'Updating…';
+      try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+      location.replace(location.pathname + '?u=' + version + location.hash);
+    };
+    document.body.append(bar);
+  } catch { /* offline: try again later */ }
+}
+export function watchUpdates() {
+  checkUpdate();
+  setInterval(checkUpdate, 30 * 60e3);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkUpdate());
+}

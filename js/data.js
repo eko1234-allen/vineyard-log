@@ -1,6 +1,6 @@
 // Data layer. Uses Supabase when js/config.js has keys; otherwise a local demo
 // store in this browser (for trying the app out before Supabase is set up).
-import { CONFIG } from './config.js?v=2026121901';
+import { CONFIG } from './config.js?v=2026122102';
 
 const BUCKET = 'vineyard-files';
 const uid = () => crypto.randomUUID();
@@ -48,9 +48,14 @@ function supabaseStore() {
       }
       const { measurements = [], ...row } = rec;
       let up = await sb.from('records').upsert(row).select().single();
-      // Map spots need the lat/lon columns (see supabase/schema.sql); save without them until that SQL is run.
+      // Drone details need the extra column, and map spots the lat/lon columns (see supabase/schema.sql):
+      // save without them until that SQL is run.
+      if (up.error && /column|schema cache/i.test(up.error.message) && 'extra' in row) {
+        const { extra, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
+        if (!up.error) up.data._noTrack = true;
+      }
       if (up.error && /column|schema cache/i.test(up.error.message) && ('lat' in row || 'lon' in row)) {
-        const { lat, lon, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
+        const { lat, lon, extra, ...rest } = row; up = await sb.from('records').upsert(rest).select().single();
         if (!up.error) up.data._noSpot = true;
       }
       const saved = chk(up);
@@ -72,6 +77,7 @@ function supabaseStore() {
     async fileUrl(path, download) {
       return chk(await sb.storage.from(BUCKET).createSignedUrl(path, 3600, download ? { download } : undefined)).signedUrl;
     },
+    async hasColumn(col) { const r = await sb.from('records').select(col).limit(1); return !r.error; },
     async measurements() { return chk(await sb.from('measurements').select('*').order('measured_on')); },
     async spots() {
       const r = await sb.from('records').select('id,lat,lon').not('lat', 'is', null).limit(5000);
@@ -122,6 +128,7 @@ function demoStore() {
     },
     async deleteRecord(rec) { db.records = db.records.filter(r => r.id !== rec.id); db.measurements = db.measurements.filter(m => m.record_id !== rec.id); save(); },
     async fileUrl(p) { return blobs.get(p) || ''; },
+    async hasColumn() { return true; },
     async measurements() { return [...db.measurements].sort((a, b) => a.measured_on.localeCompare(b.measured_on)); },
     async spots() { return db.records.filter(r => r.lat != null).map(({ id, lat, lon }) => ({ id, lat, lon })); },
     async recordMeasurements(id) { return db.measurements.filter(m => m.record_id === id); },
