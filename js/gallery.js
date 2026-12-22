@@ -1,8 +1,8 @@
 // Photos page: every photo in one place as quick-loading thumbnails, a full-screen viewer with zoom,
 // and a then-and-now slider to compare two dates. Small thumbnails are made once per photo (see store.thumbs).
-import { readPhoto, blockFor } from './drone.js?v=2026122203';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122203';
-import { leafYear, calendarStage } from './guide.js?v=2026122203';
+import { readPhoto, blockFor } from './drone.js?v=2026122204';
+import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122204';
+import { leafYear, calendarStage } from './guide.js?v=2026122204';
 
 const isPic = r => r.file_path && (r.file_type?.startsWith('image') || /\.(jpe?g|png|webp|heic)$/i.test(r.file_name || ''));
 const KINDS = [['', 'All'], ['drone', 'Drone'], ['scouting', 'Problems'], ['photo-point', 'Same spot'], ['photo-list', 'Season checklist']];
