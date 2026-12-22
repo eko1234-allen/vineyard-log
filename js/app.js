@@ -1,11 +1,12 @@
-import { store } from './data.js?v=2026122106';
-import { loadWeather, WMO } from './weather.js?v=2026122106';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122106';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122106';
-import { photosDue, PHOTO_ANYTIME } from './photos.js?v=2026122106';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122106';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122106';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122106';
+import { store } from './data.js?v=2026122201';
+import { loadWeather, WMO } from './weather.js?v=2026122201';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122201';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122201';
+import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122201';
+import { loadSeason } from './season.js?v=2026122201';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122201';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122201';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122201';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -51,7 +52,7 @@ const kindFromFile = f => f.type.startsWith('audio') ? 'audio' : f.type.startsWi
   : /\.(csv|xlsx?|ods|tsv)$/i.test(f.name) ? 'spreadsheet' : 'document';
 
 // ---------- state
-const S = { me: null, settings: null, blocks: [], weather: null, weatherErr: null, filters: {}, charts: [] };
+const S = { me: null, settings: null, blocks: [], profile: {}, weather: null, weatherErr: null, filters: {}, charts: [] };
 const blockName = id => S.blocks.find(b => b.id === id)?.name || '';
 const blockColor = (b, i) => b.color || PALETTE[i % PALETTE.length];
 
@@ -69,7 +70,7 @@ async function boot() {
   if (!S.me?.role) return renderNotMember();
   $('#userBox').textContent = store.mode === 'demo' ? 'Demo mode' : S.me.email;
   $('#userBox').onclick = () => store.mode === 'cloud' && confirmDialog('Sign out?', 'Sign out', async () => { await store.signOut(); location.reload(); });
-  [S.settings, S.blocks] = await Promise.all([store.settings(), store.blocks()]);
+  [S.settings, S.blocks, S.profile] = await Promise.all([store.settings(), store.blocks(), store.doc('profile').then(p => p || {}).catch(() => ({}))]);
   if (S.settings?.vineyard_name) { $('#vname').textContent = S.settings.vineyard_name; document.title = S.settings.vineyard_name; }
   refreshWeather();
   window.addEventListener('hashchange', route);
@@ -116,30 +117,102 @@ async function refreshWeather() {
   if ((location.hash || '#today') === '#today' || location.hash === '#data') route();
 }
 
-function route() {
-  const page = (location.hash || '#today').slice(1);
-  document.querySelectorAll('#tabs a').forEach(a => { if (a.getAttribute('href') === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+// Five sections; each holds a few pages, shown as a second row of tabs. Old links (#log, #drone...) keep working.
+const SECTIONS = {
+  today: [['today', 'Today']],
+  simulate: [['simulate', 'Growth and forecast'], ['blocks', 'Block map']],
+  scout: [['scout', 'Problem map'], ['photos', 'Photos'], ['drone', 'Drone']],
+  cellar: [['cellar/harvest', 'Harvest'], ['cellar/wine', 'Wine']],
+  log: [['log', 'Log'], ['measure', 'Measure'], ['data', 'Charts']],
+};
+const sectionOf = page => Object.keys(SECTIONS).find(k => SECTIONS[k].some(([h]) => h.split('/')[0] === page)) || 'today';
+let leave = null, turn = 0;
+// The heavier pages load only when opened
+const lazy = (file, fn) => async (el, params) => {
+  el.innerHTML = '<p class="muted">Loading…</p>';
+  let mod; try { mod = await file(); } catch { el.innerHTML = '<div class="card">This page could not load. Check your connection, then open it again.</div>'; return null; }
+  return el.isConnected ? mod[fn](ctx, el, params) : null;
+};
+const simulateMod = () => import('./simulate.js?v=2026122201'), cellarMod = () => import('./cellar.js?v=2026122201');
+const PAGES = { today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData,
+  simulate: lazy(simulateMod, 'renderSimulate'), cellar: lazy(cellarMod, 'renderCellar'), photos: (el, params) => renderPhotos(ctx, el, params) };
+const HOSTED = new Set(['simulate', 'cellar', 'photos']);   // pages that get their own element and may return a clean-up function
+
+async function route() {
+  const [name, ...params] = (location.hash || '#today').slice(1).split('/'), page = PAGES[name] ? name : 'today', sec = sectionOf(page), me = ++turn;
+  try { leave?.(); } catch (e) { console.warn(e); } leave = null;
   S.charts.forEach(c => c.destroy()); S.charts = [];
-  ({ today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData }[page] || renderToday)();
+  document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.s === sec) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const here = params.length ? `${page}/${params[0]}` : page === 'cellar' ? 'cellar/harvest' : page, sub = $('#subtabs'), l = SECTIONS[sec];
+  sub.hidden = l.length < 2 || page === 'cellar';   // the cellar page has its own Harvest / Wine switch
+  sub.innerHTML = l.map(([h, n]) => `<a href="#${h}"${h === here || h === page ? ' aria-current="page"' : ''}>${esc(n)}</a>`).join('');
+  main.dataset.page = page;
+  if (!HOSTED.has(page)) return PAGES[page]();
+  main.innerHTML = demoBanner() + '<div class="host"></div>';
+  const done = await PAGES[page]($('.host', main), page === 'cellar' ? { tab: params[0], lot: params[1] } : params);
+  if (typeof done === 'function') { if (me === turn) leave = done; else done(); }
 }
+
+// ---------- block facts (private "profile" document: nickname, where the vines came from, soil, cover crop, trees and buildings)
+const profBlock = b => ({ ...(S.profile?.blocks?.[b.name] || {}), ...(S.profile?.blocks?.[b.id] || {}) });
+function blockInfo(b) {
+  const p = profBlock(b), row = Number(b.row_spacing_ft || p.row_spacing_ft) || 7, vine = Number(b.vine_spacing_ft || p.vine_spacing_ft) || 5;
+  return { ...b, ...p, id: b.id, name: b.name, variety: b.variety, label: p.nickname ? `${b.name} (${p.nickname})` : b.name, row_spacing_ft: row, vine_spacing_ft: vine,
+    spacingAssumed: !(b.row_spacing_ft || p.row_spacing_ft) || !(b.vine_spacing_ft || p.vine_spacing_ft), vinesEst: b.area_acres && (b.status || 'active') === 'active' ? Math.round(b.area_acres * 43560 / (row * vine)) : null };
+}
+let seasonJob = null;
+const season = () => seasonJob ||= (S.settings?.lat == null ? Promise.reject(new Error('Set the vineyard location in Vineyard settings first.')) : loadSeason(S.settings.lat, S.settings.lon, S.settings.timezone)).catch(e => { seasonJob = null; throw e; });
+const ctx = {
+  store, S, main, dlg, $, esc, toast, canEdit: () => canEdit(), confirmDialog, openEditor, openRecord, openReport, fmtDate, fmtNum: v => fmtNum(v), todayStr, blockName, blockColor, svg, recRow: r => recRow(r), bindRecRows,
+  get profile() { return S.profile || {}; }, blockInfo, season, go: h => { if (location.hash === h) route(); else location.hash = h; }, rerender: route,
+  openBlockFacts: b => openBlock(S.blocks.find(x => x.id === b.id) || b), mildewCardHtml: () => S.weather ? mildewCard(S.weather, guidance(S.weather, S.blocks, S.weather.todayStr)) : '',
+};
+
+// Setup file (.json made by Claude for this vineyard): fills in block facts and adds any starter notes, once each.
+async function loadSetup(file) {
+  const p = JSON.parse(await file.text());
+  if (p._file !== 'vineyard-profile') throw new Error('That is not a vineyard setup file.');
+  const { log_entries = [], ...rest } = p, old = S.profile || {};
+  const blocks = { ...rest.blocks };
+  for (const [k, v] of Object.entries(old.blocks || {})) blocks[k] = { ...blocks[k], ...v };   // anything you typed in the app wins
+  const next = { ...old, ...rest, blocks, sheep: { ...rest.sheep, ...old.sheep } };
+  await store.saveDoc('profile', next); S.profile = next;
+  let n = 0;
+  for (const e of log_entries) {
+    const tag = 'setup-' + e.key;
+    if ((await store.records({ tag, limit: 1 })).length) continue;
+    await store.saveRecord({ kind: e.kind || 'note', record_date: e.date || todayStr(), title: e.title, body: e.body, tags: [...(e.tags || []), tag], block_id: S.blocks.find(b => b.name === e.block)?.id || null }); n++;
+  }
+  return n;
+}
+function setupPicker(el) {
+  el.querySelectorAll('input[data-setup]').forEach(i => i.onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    try { const n = await loadSetup(f); if (dlg.open) dlg.close(); toast(`Vineyard setup loaded${n ? `, with ${n} note${n === 1 ? '' : 's'} added to the log` : ''}`, 4000); route(); }
+    catch (err) { toast('Could not load that file: ' + err.message, 5000); }
+  });
+}
+const setupBanner = () => canEdit() && S.blocks.length && !S.profile?.blocks ? `<div class="banner row"><span style="flex:1 1 240px"><b>One file to add.</b> Load your vineyard setup file to fill in block names, plant source, cover crop, trees and buildings, and your 2026 wines.</span><label class="btn small filebtn">Choose setup file<input type="file" data-setup accept=".json,application/json"></label></div>` : '';
+
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';
 
 // ---------- TODAY
 function renderToday() {
   const W = S.weather;
-  const head = `<div class="row" style="margin-bottom:14px"><h2>Today</h2><span class="spacer"></span>${canEdit() ? '<button class="btn primary" id="quick">Add to log</button>' : ''}</div>`;
+  const head = `<div class="row head"><h2>${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }))}</h2></div>`;
+  const quick = canEdit() ? `<div class="quick">${[['photo', 'Take a photo', 'photo'], ['report', 'Report a problem', 'spray'], ['weigh', 'Weigh fruit', 'harvest'], ['wine', 'Wine reading', 'lab'], ['note', 'Write a note', 'note']].map(([k, n, i]) => `<button type="button" data-q="${k}">${svg(i)}<span>${n}</span></button>`).join('')}</div>` : '';
+  const bindQuick = () => { main.querySelectorAll('[data-q]').forEach(b => b.onclick = () => ({ photo: () => openEditor({ kind: 'photo' }), report: () => openReport(), weigh: () => ctx.go('#cellar/harvest'), wine: () => ctx.go('#cellar/wine'), note: () => openEditor() })[b.dataset.q]()); setupPicker(main); };
   if (!W) {
-    main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="droneCard" hidden style="margin-top:18px"></section><section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
-    $('#quick')?.addEventListener('click', () => openEditor());
-    bindSheetButtons(main); photosCard(); installCard(); droneCard();
+    main.innerHTML = demoBanner() + setupBanner() + head + quick + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="card">${esc(S.weatherErr || 'Loading weather…')}</div>` + blockStatusCard(null) + '<section class="card" id="droneCard" hidden style="margin-top:18px"></section><section class="card" id="photos" style="margin-top:18px"></section>' + measureNowCard();
+    bindQuick(); bindSheetButtons(main); photosCard(); installCard(); droneCard();
     return;
   }
   const G = guidance(W, S.blocks, W.todayStr);
   const alertDays = new Set(G.alerts.filter(a => a.level === 'high' || a.level === 'watch').flatMap(a => a.days));
   const fc = W.daily.filter(d => d.date >= W.todayStr);
   const c = W.current || {};
-  main.innerHTML = demoBanner() + head + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="grid2"><div class="stack">
+  main.innerHTML = demoBanner() + setupBanner() + head + quick + `<section class="card" id="install" hidden style="margin-bottom:18px"></section><div class="grid2"><div class="stack">
     <section class="card"><div class="now"><div class="temp">${Math.round(c.temperature_2m ?? fc[0]?.tmax)}°F</div>
       <div><div style="font-weight:650">${esc(WMO[c.weather_code] || '')}</div><div class="muted small">Humidity ${esc(c.relative_humidity_2m ?? '–')}% · Wind ${Math.round(c.wind_speed_10m ?? 0)} mph · Updated ${W.fetchedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></div></div>
       <div class="forecast" aria-label="10-day forecast">${fc.map(d => `<div class="day${alertDays.has(d.date) ? ' alert' : ''}">
@@ -149,11 +222,11 @@ function renderToday() {
         <div class="rain small">${d.precip >= 0.01 ? d.precip.toFixed(2) + '″' : '&nbsp;'}</div>
         <div class="bar" title="Chance of rain ${d.pop ?? 0}%"><i style="width:${d.pop ?? 0}%"></i></div></div>`).join('')}</div>
     </section>
+    <section class="card" id="risks"></section>
     <section class="card"><h2 style="margin-bottom:12px">What it means for the vines</h2><div class="alerts">${G.alerts.map(a => `
       <div class="alert-item ${a.level}"><h3>${esc(a.title)}${a.level === 'high' ? '<span class="tag high">Act now</span>' : a.level === 'watch' ? '<span class="tag watch">Watch</span>' : ''}</h3>
       <div class="small" style="margin-top:4px">${esc(a.detail)}</div>${a.days.length ? `<div class="muted small" style="margin-top:4px">${a.days.map(x => dow(x) + ' ' + (parseDay(x).getMonth() + 1) + '/' + parseDay(x).getDate()).join(', ')}</div>` : ''}</div>`).join('')}</div>
       <p class="muted small" style="margin-bottom:0">Guidance is based on the forecast, each block's growth stage and vine age. Set an observed stage on a block when it differs from the calendar.</p></section>
-    ${mildewCard(W, G)}
     </div><div class="stack">
     <section class="card"><h3 style="margin-bottom:10px">Season so far</h3><div class="stats">
       <div class="stat"><div class="v">${Math.round(W.seasonGdd).toLocaleString()}</div><div class="muted small">Growing degree days (°F), ${W.inSeason ? 'since Apr 1' : W.gsYear + ' season'}</div></div>
@@ -161,13 +234,15 @@ function renderToday() {
       <div class="stat"><div class="v">${esc(STAGE_NAME[G.calendarStage])}</div><div class="muted small">Typical stage for this date</div></div>
     </div></section>
     ${blockStatusCard(G)}
+    <section class="card" id="cellarNow" hidden></section>
     <section class="card" id="droneCard" hidden></section>
     <section class="card" id="photos"></section>
-    ${measureNowCard()}
+    ${measureNowCard(3)}
     <section class="card" id="recent"><h3>Recent log entries</h3><div class="reclist" id="recentList"><p class="muted small">Loading…</p></div></section>
   </div></div>`;
-  $('#quick')?.addEventListener('click', () => openEditor());
-  $('#pmScout')?.addEventListener('click', () => { S.scoutWhat = 'Powdery mildew'; });
+  bindQuick();
+  simulateMod().then(m => { const el = $('#risks'); if (el) return m.renderRiskCard(ctx, el); }).catch(() => { const el = $('#risks'); if (el) el.outerHTML = mildewCard(W, G); });
+  cellarCard();
   bindSheetButtons(main); photosCard(); installCard();
   droneCard();
   store.records({ limit: 5 }).then(r => { const el = $('#recentList'); if (el) { el.innerHTML = r.length ? r.map(recRow).join('') : '<p class="muted small">Nothing logged yet. Notes, voice memos, photos and spreadsheets all go in the log.</p>'; bindRecRows(el, r); } });
@@ -203,7 +278,7 @@ function blockStatusCard(G) {
   if (!list.length) return `<section class="card"><h3>Blocks</h3><p class="muted small">No blocks yet. Add them on the <a href="#blocks">Blocks</a> page.</p></section>`;
   return `<section class="card"><h3 style="margin-bottom:10px">Blocks</h3><div class="blockcards">${list.map((b, i) => `
     <a class="bc" href="#blocks" style="color:inherit;text-decoration:none"><span class="swatch" style="background:${esc(blockColor(b, i))}"></span>
-    <div style="flex:1"><div style="font-weight:650">${esc(b.name)}</div><div class="muted small">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' ac' : ''].filter(Boolean).join(' · '))}</div></div>
+    <div style="flex:1"><div style="font-weight:650">${esc(b.name)}</div><div class="muted small">${esc([profBlock(b).nickname, b.variety !== b.name && b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' ac' : ''].filter(Boolean).join(' · '))}</div></div>
     <div class="small" style="text-align:right">${esc(G ? b.age : (b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year))))}<div class="muted">${esc(G ? (b.stage ? b.stageName + (b.stage_override ? ' (observed)' : '') : '') : '')}</div></div></a>`).join('')}</div></section>`;
 }
 
@@ -371,19 +446,25 @@ function bindSheetButtons(el) { el.querySelectorAll('.sheetbtn').forEach(b => b.
 
 async function photosCard() {
   const el = $('#photos'); if (!el) return;
-  const since = new Date(Date.now() - 130 * 864e5).toISOString().slice(0, 10);
-  const done = await store.records({ kind: 'photo', from: since, limit: 1000 }).catch(() => []);
-  const list = photosDue(S.blocks, blockStageNow, b => leafYear(b.planted_year), done);
-  const todo = list.filter(p => !p.done), got = list.length - todo.length;
+  const list = await photoChecklist(ctx), todo = list.filter(p => !p.done), top = todo.slice(0, 3);
   if (!$('#photos')) return;
-  el.innerHTML = `<h3 style="margin-bottom:4px">Photos to take</h3><p class="muted small" style="margin-top:0">${list.length ? `${got} of ${list.length} done for this time of year.` : 'Nothing due right now.'} Tap one to take it; it's saved to the log and checked off.</p>
-    <div class="phlist">${list.map((p, i) => `<button type="button" class="ph${p.done ? ' done' : ''}" data-i="${i}" title="${esc(p.why)}"><span class="ck" aria-hidden="true">${p.done ? '✓' : ''}</span><span style="flex:1"><b>${esc(p.title)}</b>${p.block ? ` <span class="muted">· ${esc(p.block.name)}</span>` : ''}<div class="muted small">${esc(p.why)}</div></span></button>`).join('')}</div>
-    <details class="small" style="margin-top:10px"><summary>Also photograph anytime</summary><ul style="margin:6px 0 0;padding-left:18px">${PHOTO_ANYTIME.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
-  el.querySelectorAll('.ph').forEach(btn => btn.onclick = () => {
-    if (!canEdit()) return toast('Only editors can add photos');
-    const p = list[btn.dataset.i];
-    openEditor({ kind: 'photo', block_id: p.block?.id || null, title: p.title + (p.block ? ' – ' + p.block.name : ''), tags: ['photo-list', p.id] });
-  });
+  el.innerHTML = `<div class="row" style="margin-bottom:8px"><h3 style="flex:1">Photos to take</h3><span class="muted small">${list.length ? `${list.length - todo.length} of ${list.length} done` : ''}</span></div>
+    ${top.length ? checklistHtml(ctx, top) : '<p class="muted small" style="margin:0">All caught up for this time of year.</p>'}
+    <div class="row" style="margin-top:10px">${todo.length > 3 ? `<a class="btn small" href="#photos/take">See all ${todo.length}</a>` : ''}<a class="btn small" href="#photos/all">All photos</a></div>`;
+  bindChecklist(ctx, el, top);
+}
+// Wines that need something, from the readings and actions logged for each
+async function cellarCard() {
+  const el = $('#cellarNow'); if (!el) return;
+  try {
+    const lots = Object.values(await store.docs('lot-')).filter(l => l && !/bottled|sold|finished|merged/i.test(l.stage || l.status || '')); if (!lots.length) return;
+    const [m, recs, ms] = await Promise.all([cellarMod(), store.records({ tag: 'cellar', limit: 500 }), store.measurements()]);
+    const byRec = {}; ms.forEach(x => (byRec[x.record_id] ||= []).push(x));
+    const rows = lots.map(l => { const mine = recs.filter(r => r.tags?.includes('lot-' + l.id) || (l.tags || []).some(t => r.tags?.includes(t))); return { l, a: m.lotAlerts(l, m.lotReadings(mine, byRec), mine).find(x => x.tag === 'high' || x.tag === 'watch') }; });
+    if (!$('#cellarNow')) return;
+    el.innerHTML = `<h3 style="margin-bottom:10px">In the cellar</h3><div class="blockcards">${rows.map(({ l, a }) => `<a class="bc" href="#cellar/wine/${esc(l.id)}" style="color:inherit;text-decoration:none"><span class="swatch" style="border-radius:50%;background:${l.color === 'white' ? '#c9a227' : '#9b2335'}"></span><div style="flex:1"><div style="font-weight:650">${esc(l.name)}</div><div class="muted small">${esc(a ? a.title : 'Nothing needed right now')}</div></div>${a ? `<span class="tag ${a.tag}">${a.tag === 'high' ? 'Act now' : 'Watch'}</span>` : ''}</a>`).join('')}</div>`;
+    el.hidden = false;
+  } catch (e) { console.warn('cellar card', e); }
 }
 
 function measureNowCard(limit = 5) {
@@ -522,7 +603,7 @@ function renderBlocks() {
   const bmap = map;
   store.records({ tag: 'drone', kind: 'photo', limit: 60 }).then(recs => { if (map === bmap) addOverviews(window.L, bmap, recs, null, 6); }).catch(() => {});
   $('#bl').innerHTML = S.blocks.length ? S.blocks.map((b, i) => `<button class="rec" data-id="${esc(b.id)}"><span class="swatch" style="background:${esc(blockColor(b, i))};margin-top:5px"></span><span style="flex:1">
-    <div class="t">${esc(b.name)}</div><div class="m">${esc([b.variety, b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'no outline', b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year)), b.stage_override ? 'Observed: ' + STAGE_NAME[b.stage_override] : ''].filter(Boolean).join(' · '))}</div>
+    <div class="t">${esc(b.name)}</div><div class="m">${esc([profBlock(b).nickname, b.variety, profBlock(b).plant_source, b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'no outline', b.status === 'fallow' ? 'Fallow' : ageLabel(leafYear(b.planted_year)), b.stage_override ? 'Observed: ' + STAGE_NAME[b.stage_override] : ''].filter(Boolean).join(' · '))}</div>
     ${b.notes ? `<div class="snip">${esc(b.notes)}</div>` : ''}</span></button>`).join('') : '<div class="card muted">No blocks yet. Use “Draw a new block” and click the corners of a block on the map.</div>';
   $('#bl').querySelectorAll('.rec').forEach(el => el.onclick = () => openBlock(S.blocks.find(b => b.id === el.dataset.id)));
   $('#newb')?.addEventListener('click', () => startDraw({}));
@@ -686,7 +767,7 @@ function openFindingsImport() {
 // preset (from a drone photo): { lat, lon, block_id, note, date } puts the report at the photo's spot instead of where you're standing
 function openReport(preset = null) {
   let spot = null;
-  const pick = preset?.what || $('#hm')?.value; // Scout map filter, e.g. Powdery mildew from the Today page
+  const pick = preset?.what || $('#hm')?.value; if (preset?.scout) preset = null; // Scout map filter, e.g. Powdery mildew from the Today page
   dlg.innerHTML = `<form id="rf" method="dialog"><div class="dh"><h3 style="flex:1">Report what I see</h3><button type="button" class="btn small" id="x">Cancel</button></div><div class="db">
     ${preset ? `<p class="muted small" style="margin-top:0">${esc(preset.from || 'From a drone photo')}. The photo is already saved; this adds the problem to the Scout map.</p><input type="file" id="rph" hidden>`
       : '<label for="rph" style="margin-top:0">1. Take a photo</label><input type="file" id="rph" accept="image/*" capture="environment">'}
@@ -967,6 +1048,7 @@ function startDraw(block) {
 function openBlock(b) {
   const ed = canEdit(), dis = ed ? '' : ' disabled';
   const vines = b.area_acres && b.row_spacing_ft && b.vine_spacing_ft ? Math.round(b.area_acres * 43560 / (b.row_spacing_ft * b.vine_spacing_ft)) : null;
+  const P = profBlock(b), so = P.soil || {}, cv = P.cover || {}, num = (id, label, v, ph = '') => `<div><label for="${id}">${label}</label><input id="${id}" type="number" step="any" value="${esc(v ?? '')}" placeholder="${esc(ph)}"${dis}></div>`;
   dlg.innerHTML = `<form id="bf"><div class="dh"><h3 style="flex:1">${b.id ? esc(b.name) : 'New block'}</h3><button type="button" class="btn small" id="x">Close</button></div><div class="db">
     <div class="f2"><div><label for="bn">Name</label><input id="bn" required value="${esc(b.name || '')}"${dis}></div>
     <div><label for="bv">Variety</label><input id="bv" value="${esc(b.variety || '')}"${dis}></div>
@@ -979,6 +1061,16 @@ function openBlock(b) {
     <div><label for="brw">Row spacing (ft)</label><input id="brw" type="number" step="any" value="${esc(b.row_spacing_ft || '')}"${dis}></div>
     <div><label for="bvs">Vine spacing (ft)</label><input id="bvs" type="number" step="any" value="${esc(b.vine_spacing_ft || '')}"${dis}></div></div>
     <p><b>${b.area_acres ? Number(b.area_acres).toFixed(2) + ' acres' : 'No outline yet'}</b>${vines ? ` · about ${vines.toLocaleString()} vines at this spacing` : ''}</p>
+    <details class="facts"><summary>Vines, soil and cover crop <span class="muted small">(used by the simulation)</span></summary>
+      <div class="f2"><div><label for="pnk">Block nickname</label><input id="pnk" value="${esc(P.nickname || '')}"${dis}></div>
+      <div><label for="psr">Where the vines came from</label><input id="psr" value="${esc(P.plant_source || '')}" placeholder="Nursery or vineyard"${dis}></div>
+      ${num('phd', 'Row direction (degrees from north)', P.row_heading_deg, 'e.g. -25')}${num('prc', 'Number of rows', P.rows_counted)}
+      ${num('psd', 'Soil depth for roots (ft)', so.depth_ft, 'assumed 4')}${num('paw', 'Water the soil holds (in per ft)', so.awc_in_per_ft, 'assumed 1.8')}
+      ${num('pom', 'Organic matter (%)', so.om_pct, 'from a soil test')}
+      <div><label for="pck">Cover crop</label><select id="pck"${dis}>${[['mix', 'Mix of grasses and legumes'], ['legume', 'Mostly legumes'], ['grass', 'Mostly grasses or grains'], ['brassica', 'Mustards or radish'], ['resident', 'Whatever grows on its own'], ['none', 'None']].map(([v, l]) => `<option value="${v}"${(cv.kind || 'mix') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label for="pcp">Cover crop planted</label><input id="pcp" type="date" value="${esc(cv.planted || '')}"${dis}></div>
+      <div><label for="pcn">What is in the mix</label><input id="pcn" value="${esc(cv.note || '')}"${dis}></div></div>
+      <label class="tick"><input type="checkbox" id="pci"${cv.irrigated ? ' checked' : ''}${dis}>This cover crop gets irrigated</label></details>
     <label for="bno">Notes</label><textarea id="bno"${dis}>${esc(b.notes || '')}</textarea>
     ${b.id ? `<p><a href="#log" id="blog">See this block's log entries</a></p>` : ''}<p id="bmsg" class="muted small"></p></div>
     ${ed ? `<div class="df">${b.id ? '<button type="button" class="btn danger" id="bdel">Delete</button>' : ''}<button type="button" class="btn" id="bdraw">${b.polygon ? 'Redraw outline' : 'Draw outline'}</button><span class="spacer"></span><button class="btn primary">Save</button></div>` : ''}</form>`;
@@ -992,7 +1084,14 @@ function openBlock(b) {
   $('#bdel', dlg)?.addEventListener('click', () => confirmDialog(`Delete block “${b.name}”? Its log entries stay, without a block.`, 'Delete', async () => { await store.deleteBlock(b.id); S.blocks = await store.blocks(); route(); }));
   $('#bf', dlg).onsubmit = async e => {
     e.preventDefault();
-    try { await store.saveBlock(read()); S.blocks = await store.blocks(); dlg.close(); toast('Block saved'); route(); }
+    const v = id => $(id, dlg).value.trim(), n = id => v(id) === '' ? null : parseFloat(v(id));
+    const soil = { ...so, depth_ft: n('#psd'), awc_in_per_ft: n('#paw'), om_pct: n('#pom') }; if (['depth_ft', 'awc_in_per_ft', 'om_pct'].some(k => soil[k] !== (so[k] ?? null))) soil.assumed = false;
+    const facts = { ...P, nickname: v('#pnk'), plant_source: v('#psr'), row_heading_deg: n('#phd'), rows_counted: n('#prc'), soil, cover: { ...cv, kind: v('#pck'), planted: v('#pcp') || null, note: v('#pcn'), irrigated: $('#pci', dlg).checked, ...(v('#pck') !== (cv.kind || 'mix') || v('#pcn') !== (cv.note || '') ? { assumed_mix: false } : {}) } };
+    for (const o of [facts, facts.soil, facts.cover]) for (const k of Object.keys(o)) if (o[k] == null || o[k] === '') delete o[k];   // empty means "use the usual value"
+    try {
+      const sv = await store.saveBlock(read());
+      if ($('.facts', dlg)?.open) { S.profile = { ...S.profile, blocks: { ...S.profile?.blocks, [sv.id]: facts } }; await store.saveDoc('profile', S.profile); }
+      S.blocks = await store.blocks(); dlg.close(); toast('Block saved'); route(); }
     catch (err) { $('#bmsg', dlg).textContent = 'Could not save: ' + err.message; }
   };
 }
@@ -1004,6 +1103,9 @@ function openSettings() {
     <div><label for="slo">Longitude</label><input id="slo" type="number" step="any" value="${esc(s.lon ?? '')}"></div></div>
     <button type="button" class="btn small" id="smc" style="margin-top:8px">Use the map's center</button>
     <p class="muted small">The location is used for weather. It is stored in your database behind the login, not in the app's code.</p>
+    <h3 style="margin-top:18px">Vineyard setup file</h3>
+    <p class="muted small" style="margin:4px 0 8px">A file Claude makes for your vineyard: block names, plant source, cover crop, trees, buildings and wines. Loading it again updates the facts and keeps what you typed.</p>
+    <label class="btn small filebtn" style="display:inline-flex">Choose setup file<input type="file" data-setup accept=".json,application/json"></label>
     <h3 style="margin-top:18px">Map imagery</h3>
     <p class="muted small" style="margin:4px 0 0">Add a key to get sharper satellite photos. Switch imagery with the layers button at the top right of any map.</p>
     <label for="kmb">Mapbox public token <span class="muted">(starts with pk.)</span></label><input id="kmb" autocomplete="off" spellcheck="false" value="${esc(mk.mapbox || '')}">
@@ -1011,6 +1113,7 @@ function openSettings() {
     <label for="kdr">Drone map tile URL <span class="muted">(later; with {z}/{x}/{y})</span></label><input id="kdr" autocomplete="off" spellcheck="false" value="${esc(mk.drone || '')}" placeholder="https://…/{z}/{x}/{y}.png"></div>
     <div class="df"><button class="btn primary">Save</button></div></form>`;
   dlg.showModal(); $('#x', dlg).onclick = () => dlg.close();
+  setupPicker(dlg);
   $('#smc', dlg).onclick = () => { const c = map.getCenter(); $('#sla', dlg).value = c.lat.toFixed(6); $('#slo', dlg).value = c.lng.toFixed(6); };
   $('#sf', dlg).onsubmit = async e => {
     e.preventDefault();
@@ -1019,7 +1122,7 @@ function openSettings() {
     rememberKeys(keys);
     if (keys.mapbox || keys.google || keys.drone) localStorage.setItem('vineyard-basemap', keys.drone ? 'drone' : keys.google ? 'google' : 'mapbox');
     try { await store.saveSettings(ns); }
-    catch (err) { if (!/column|schema cache/i.test(err.message)) throw err; const { map: _m, ...rest } = ns; await store.saveSettings(rest); toast('Map keys saved on this device only until the database update is run', 5000); } S.settings = ns; $('#vname').textContent = ns.vineyard_name; dlg.close(); toast('Saved'); refreshWeather(); route();
+    catch (err) { if (!/column|schema cache/i.test(err.message)) throw err; const { map: _m, ...rest } = ns; await store.saveSettings(rest); toast('Map keys saved on this device only until the database update is run', 5000); } S.settings = ns; seasonJob = null; $('#vname').textContent = ns.vineyard_name; dlg.close(); toast('Saved'); refreshWeather(); route();
   };
 }
 

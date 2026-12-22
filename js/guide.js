@@ -187,13 +187,16 @@ export function guidance(weather, blocks, todayStr) {
   if (st === 'bloom') tasks.push('Log bloom dates and the weather during bloom. Cold or rain at bloom lowers fruit set.');
   if (st === 'veraison') tasks.push('Start weekly berry samples per block: brix, pH and TA. They chart on the Data page.');
   if (st === 'harvest') tasks.push('Log pick dates, tons and final brix per block. Tons per acre is calculated for you.');
-  for (const b of young) {
-    if (b.leaf === 1) tasks.push(`${b.name}, first leaf: build roots. Steady water, weed-free vine rows, grow tubes against rabbits, no crop.`);
-    if (b.leaf === 2) tasks.push(`${b.name}, second leaf: train one straight trunk to the fruiting wire and remove clusters.`);
-    if (b.leaf === 3) tasks.push(`${b.name}, third leaf: a light first crop is possible if vines filled the wire. Thin to match vine size.`);
+  // After leaf fall the next growing season is the one to plan for
+  const ahead = today.getMonth() >= 10 ? 1 : 0, when = ahead ? ' next spring' : '';
+  for (const b0 of active.filter(b => b.leaf && b.leaf + ahead <= 3)) {
+    const b = { ...b0, leaf: b0.leaf + ahead, name: b0.name };
+    if (b.leaf === 1) tasks.push(`${b.name}, first leaf${when}: build roots. Steady water, weed-free vine rows, grow tubes against rabbits, no crop.`);
+    if (b.leaf === 2) tasks.push(`${b.name}, second leaf${when}: train one straight trunk to the fruiting wire and remove clusters.`);
+    if (b.leaf === 3) tasks.push(`${b.name}, third leaf${when}: a light first crop is possible if vines filled the wire. Thin to match vine size.`);
   }
   for (const b of info.filter(b => b.status === 'fallow'))
-    tasks.push(`${b.name} is fallow: a good time for soil tests and a cover crop before replanting. Log results here so they stay with the block.`);
+    tasks.push(`${b.name} is fallow: keep the cover crop growing and get soil tests done before replanting. Log results here so they stay with the block.`);
   if (tasks.length) out.push(A('task', 'This season', tasks.join(' ')));
 
   if (!out.some(a => a.level === 'high' || a.level === 'watch'))
