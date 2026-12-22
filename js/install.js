@@ -84,7 +84,7 @@ function sayUpdated() {
     if (!used || before === RUNNING) return;
   } catch { return; }
   const bar = showBar('You have the newest version.', 'OK', b => b.remove());
-  setTimeout(() => { if (!bar.dataset.v) bar.remove(); }, 20e3);
+  setTimeout(() => { if (!bar.dataset.v) bar.remove(); }, 8e3);
 }
 function versionLine() {
   const el = document.getElementById('version');

@@ -131,7 +131,7 @@ export function coverTexture(kind = 'mix', bloom = 0, seed = 5) {
 }
 
 // ---------- stage: renderer, camera and orbit controls that draw only when something changes
-export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, tone = 1 } = {}) {
+export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, tone = 1, zoomPlane = 'facing' } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
   renderer.toneMapping = THREE.LinearToneMapping; renderer.toneMappingExposure = tone;
@@ -142,10 +142,25 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(fov, 1, near, far), controls = new OrbitControls(camera, cv);
   controls.enableDamping = false; controls.zoomToCursor = false;
   const overlay = document.createElement('div'); overlay.className = 'v3-over'; el.append(overlay);
-  let raf = 0, dead = false, tween = null; const before = [], after = [];
+  let raf = 0, dead = false, tween = null, zoom = null; const before = [], after = [];
+  // While the view moves on a slow computer, draw fewer pixels; go back to sharp once it stops.
+  const sharp = renderer.getPixelRatio(); let moving = sharp, lastDraw = 0, slow = 0, rest = 0, busy = false;
+  const pace = now => {
+    const gap = now - lastDraw; lastDraw = now; if (gap > 250 && !busy) { slow = 0; return; }
+    slow = gap > 60 ? slow + 2 : gap > 24 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow >= 4 && moving > 1) { moving = Math.max(1, moving * .7); slow = 0; }
+    if (renderer.getPixelRatio() !== moving) renderer.setPixelRatio(moving);
+    clearTimeout(rest); if (moving !== sharp) rest = setTimeout(() => { if (dead) return; renderer.setPixelRatio(sharp); lastDraw = 0; ask(); }, 220);
+  };
   const draw = now => {
-    raf = 0; if (dead) return;
+    raf = 0; if (dead) return; pace(now);
     let again = false;
+    if (zoom) {   // glide toward the wanted distance, holding the spot under the pointer still
+      const d = camera.position.distanceTo(controls.target), step = 1 - Math.exp(-Math.min(150, now - (zoom.at || now - 16)) / 55), k = Math.abs(Math.log(zoom.want / d)) < .004 ? zoom.want / d : Math.pow(zoom.want / d, step);
+      zoom.at = now; for (const v of [camera.position, controls.target]) v.sub(zoom.p).multiplyScalar(k).add(zoom.p);
+      if (Math.abs(zoom.want / d / k - 1) < 1e-6) zoom = null; else again = true;
+      controls.update();
+    }
     if (tween) {
       const k = clamp((now - tween.t0) / tween.ms), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
       controls.target.lerpVectors(tween.fromT, tween.toT, e); camera.position.lerpVectors(tween.fromP, tween.toP, e); camera.lookAt(controls.target);
@@ -154,10 +169,35 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     for (const f of before) if (f(now)) again = true;
     renderer.render(scene, camera);
     for (const f of after) f();
-    if (again) ask();
+    busy = again; if (again) ask();
   };
   const ask = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
   controls.addEventListener('change', ask);
+  // Our own wheel and trackpad zoom. The built-in one halves its speed on sharp (Retina) screens and ignores Safari's trackpad pinch.
+  const ray = new THREE.Raycaster(), look = V();
+  const zoomBy = (f, e) => {
+    if (tween) { tween = null; controls.enabled = true; }
+    const d = camera.position.distanceTo(controls.target), want = clamp((zoom?.want || d) * f, controls.minDistance, controls.maxDistance), p = controls.target.clone();
+    if (want < d) {   // zooming in heads for the pointer; zooming out backs straight away
+      const b = cv.getBoundingClientRect(); camera.updateMatrixWorld();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
+      const up = zoomPlane === 'ground' ? V(0, 1, 0) : camera.getWorldDirection(look), hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(up, controls.target), V());
+      if (hit) p.add(hit.sub(controls.target).clampLength(0, d * .8));
+    }
+    zoom = { want, p, at: zoom?.at }; ask();
+  };
+  const opt = { capture: true, passive: false };
+  el.addEventListener('wheel', e => {
+    if (e.target !== cv) return; e.preventDefault(); e.stopPropagation();
+    const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    zoomBy(Math.exp(clamp(px * (e.ctrlKey ? .012 : .0022), -.5, .5)), e);
+  }, opt);
+  let pinch = 1;
+  for (const n of ['gesturestart', 'gesturechange', 'gestureend']) cv.addEventListener(n, e => {   // Safari on a Mac; phones pinch through the touch controls
+    e.preventDefault(); if (navigator.maxTouchPoints > 0) return;
+    if (n === 'gesturestart') pinch = 1; else if (e.scale > 0) { zoomBy(Math.pow(pinch / e.scale, 1.3), e); pinch = e.scale; }
+  }, opt);
+  cv.addEventListener('pointerdown', () => { zoom = null; });
   const resize = () => {
     const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
     renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); ask();
@@ -175,6 +215,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
   };
   const project = p => { const v = p.clone().project(camera); return { x: (v.x + 1) / 2 * el.clientWidth, y: (1 - v.y) / 2 * el.clientHeight, on: v.z < 1 && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02 }; };
   const moveTo = (pos, target, ms = 900) => {
+    zoom = null;
     if (!ms || matchMedia('(prefers-reduced-motion:reduce)').matches) { tween = null; controls.enabled = true; camera.position.copy(pos); controls.target.copy(target); controls.update(); return ask(); }
     controls.enabled = false; tween = { t0: performance.now(), ms, fromP: camera.position.clone(), toP: pos.clone(), fromT: controls.target.clone(), toT: target.clone() }; ask();
   };
@@ -185,7 +226,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     visible: true, el, renderer, scene, camera, controls, overlay, ask, resize, tap, project, moveTo, before, after, onTheme: f => { themeWatch.push(f); f(isDark()); },
     shadows() { renderer.shadowMap.needsUpdate = true; },
     dispose() {
-      dead = true; cancelAnimationFrame(raf); ro.disconnect(); seen.disconnect(); mo.disconnect(); mq.removeEventListener('change', onTheme); controls.dispose();
+      dead = true; cancelAnimationFrame(raf); clearTimeout(rest); ro.disconnect(); seen.disconnect(); mo.disconnect(); mq.removeEventListener('change', onTheme); controls.dispose();
       free(scene); renderer.dispose(); renderer.forceContextLoss?.(); cv.remove(); overlay.remove();
     },
   };

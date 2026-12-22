@@ -5,7 +5,7 @@
 //
 // Units are feet; the row runs along x and the soil is cut away at z = 0, right through the vine.
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2026122202';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2026122203';
 
 const GREEN = ['budbreak', 'shoot_growth', 'bloom', 'berry_growth', 'veraison', 'harvest'], ALL = ['dormant', ...GREEN, 'postharvest'];
 // action: cut = take off with shears or by hand, pick = harvest, leave = do not touch, watch = check it
