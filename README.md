@@ -23,7 +23,7 @@ Five sections:
 
 `js/sim.js` is the growth, disease, pest, practice, sheep and ferment model (no page code; sources are linked beside each
 rule). `js/season.js` builds the weather it runs on. `js/simulate.js` is its page. `js/field3d.js`, `js/vine3d.js` and
-`js/kit3d.js` draw the 3D views (three.js). `js/cellar.js` and `js/gallery.js` are the Cellar and Photos pages.
+`js/kit3d.js` draw the 3D views (three.js), and `js/near.js` swaps in full-detail plants close to the camera. `js/cellar.js` and `js/gallery.js` are the Cellar and Photos pages.
 `js/data.js` stores everything; named documents (block facts, the plan, wine lots) are hidden log entries of kind
 `appdata`, so features don't need new database columns. The model gives direction and timing, not exact amounts.
 

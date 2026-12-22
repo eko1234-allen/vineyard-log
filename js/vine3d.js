@@ -5,7 +5,8 @@
 //
 // Units are feet; the row runs along x and the soil is cut away at z = 0, right through the vine.
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2026122203';
+import { gritTexture, gritty, postGeometry, rockGeometry } from './near.js?v=2026122204';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2026122204';
 
 const GREEN = ['budbreak', 'shoot_growth', 'bloom', 'berry_growth', 'veraison', 'harvest'], ALL = ['dormant', ...GREEN, 'postharvest'];
 // action: cut = take off with shears or by hand, pick = harvest, leave = do not touch, watch = check it
@@ -36,7 +37,7 @@ function leafGeometry() {
   const n = g.attributes.normal; let up = 0; for (let i = 0; i < n.count; i++) up += n.getY(i); if (up < 0) for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
   return g;
 }
-function drawLeafFace(g, S, base, marks, seed) {
+export function drawLeafFace(g, S, base, marks, seed) {
   const r = rng(seed), px = (x, y) => [(x + .35) / 1.5 * S, S - (y + .75) / 1.5 * S], path = () => { g.beginPath(); leafOutline(1).forEach((p, i) => i ? g.lineTo(...px(...p)) : g.moveTo(...px(...p))); g.closePath(); }, m = k => marks.includes(k);
   g.clearRect(0, 0, S, S); g.globalCompositeOperation = 'source-over'; g.fillStyle = css(base); g.fillRect(0, 0, S, S);
   for (let i = 0; i < 240; i++) { g.fillStyle = r() < .5 ? 'rgba(255,255,190,.05)' : 'rgba(0,30,0,.06)'; g.beginPath(); g.arc(r(S), r(S), r(4, 26), 0, TAU); g.fill(); }
@@ -76,15 +77,18 @@ export function mountVine(el, { variety = '', color, pins = true, onPick } = {})
   const suckL = std('suckers', { color: '#a8c86a', side: THREE.DoubleSide }), berryM = std('clusters', { roughness: .42 }), flowerM = std('flowers', { roughness: .9 }), stemM = std('clusters', { color: '#8fa055' }), fuzzM = new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 1, transparent: true, opacity: .55 });
   const moundM = std('roots', { color: '#7a5c3f' }), cottonM = new THREE.MeshStandardMaterial({ color: '#f4f2ee', roughness: 1 }), rillM = new THREE.MeshStandardMaterial({ color: '#4c3a2a', roughness: .6 });
   const greenM = std('cover', { vertexColors: true, side: THREE.DoubleSide }), bloomM = std('cover', { vertexColors: true, side: THREE.DoubleSide }); greenM.onBeforeCompile = bothSides;
-  const steel = new THREE.MeshStandardMaterial({ color: '#33302d', roughness: .5, metalness: .5 }), wireM = new THREE.MeshStandardMaterial({ color: '#6b6d6d', roughness: .4, metalness: .7 }), leafG = leafGeometry(), ballG = new THREE.IcosahedronGeometry(1, 1), tag = (m, part) => { m.userData.part = part; m.castShadow = true; m.receiveShadow = true; return m; };
+  const steel = new THREE.MeshStandardMaterial({ color: '#33302d', roughness: .5, metalness: .5 }), wireM = new THREE.MeshStandardMaterial({ color: '#6b6d6d', roughness: .4, metalness: .7 }), leafG = leafGeometry(), ballG = new THREE.IcosahedronGeometry(1, 2), tag = (m, part) => { m.userData.part = part; m.castShadow = true; m.receiveShadow = true; return m; };
 
   // ---------- things that never change: soil, posts, wires, hose
   const top = new THREE.Mesh(new THREE.PlaneGeometry(X * 2, 5, 40, 20).rotateX(-Math.PI / 2).translate(0, 0, -2.5), std('cover', { map: groundTexture(4, { dots: 14000, lo: 130, base: 205 }), color: '#8a7355' })); { const p = top.geometry.attributes.position, uv = top.geometry.attributes.uv; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); if (z < -.01) p.setY(i, .035 * Math.sin(x * 3 + z * 4) + .03 * Math.sin(x * 7 - z * 5) + (z > -1 ? .05 : 0)); uv.setXY(i, x / 5, z / 5); } top.geometry.computeVertexNormals(); } top.receiveShadow = true; top.userData.part = 'cover'; scene.add(top);
+  // Crumbs and stones on the soil, and rusted T-posts like the ones out in the rows
+  const gritS = gritTexture('soil', 11), postG = postGeometry(), rust = new THREE.MeshStandardMaterial({ color: '#6a4030', roughness: .85, metalness: .15, vertexColors: true }); gritty(top.material, gritS, 2, { bump: 5 });
+  { const r = rng(17), n = 150, I = new THREE.InstancedMesh(rockGeometry(5), new THREE.MeshStandardMaterial({ roughness: 1 }), n), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), c = new THREE.Color(); for (let i = 0; i < n; i++) { const q = lerp(.015, .07, r() ** 4), x = r(-X + .1, X - .1), z = -r(.06, 4.9); I.setMatrixAt(i, M.compose(V(x, .035 * Math.sin(x * 3 + z * 4) + .03 * Math.sin(x * 7 - z * 5) + (z > -1 ? .05 : 0), z), Q.setFromAxisAngle(V(0, 1, 0), r(TAU)), V(q, q, q))); I.setColorAt(i, c.setHSL(.08, .16, r(.3, .5))); } I.castShadow = I.receiveShadow = true; scene.add(I); }
   const faceC = document.createElement('canvas'); faceC.width = 1024; faceC.height = 640; const faceT = texture(faceC), sideT = texture(faceC), faceM = new THREE.MeshStandardMaterial({ map: faceT, roughness: 1 }), face = new THREE.Mesh(new THREE.PlaneGeometry(X * 2, DEEP).translate(0, -DEEP / 2, 0), faceM); face.receiveShadow = true; face.userData.part = 'roots'; scene.add(face); sideT.repeat.set(.6, 1);
   for (const s of [-1, 1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(5, DEEP).rotateY(s * Math.PI / 2).translate(s * X, -DEEP / 2, -2.5), new THREE.MeshStandardMaterial({ map: sideT, roughness: 1, color: '#d9d2c8' })); scene.add(m); }
   const back = new THREE.Mesh(new THREE.PlaneGeometry(X * 2, DEEP).rotateY(Math.PI).translate(0, -DEEP / 2, -5), new THREE.MeshStandardMaterial({ map: faceT, roughness: 1 })); scene.add(back);
   const cyl = (r1, r2, a, b, m, seg = 8) => { const d = b.clone().sub(a), g = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, d.length(), seg), m); g.position.copy(a).addScaledVector(d, .5); g.quaternion.setFromUnitVectors(V(0, 1, 0), d.clone().normalize()); g.castShadow = true; return g; };
-  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(.13, 8.3, .1).translate(s * (X - .25), 2.3, -.06), steel); p.castShadow = true; scene.add(p); }
+  for (const s of [-1, 1]) { const p = new THREE.Mesh(postG, rust); p.position.set(s * (X - .25), -1.85, -.06); p.scale.y = 1.26; p.castShadow = true; scene.add(p); }
   scene.add(cyl(.02, .02, V(.14, -1, -.05), V(.14, 5.6, -.05), steel)); for (const y of WIRES) for (const z of y > 3 ? [-.13, .02] : [-.05]) scene.add(cyl(.011, .011, V(-X, y, z), V(X, y, z), wireM, 5));
   const hose = tag(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => V(-X + i, 1.42 - (i % 2 ? .05 : 0), .04))), 40, .034, 7), hoseM), 'drip'); scene.add(hose); for (const x of [-.75, .75]) { scene.add(tag(new THREE.Mesh(new THREE.CylinderGeometry(.05, .04, .09, 8).translate(x, 1.35, .04), hoseM), 'drip')); }
   const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(.028, 8, 8), new THREE.MeshStandardMaterial({ color: '#7fc3ef', roughness: .1 }), 6); { const m = new THREE.Matrix4(); for (let i = 0; i < 6; i++) drops.setMatrixAt(i, m.makeTranslation(i < 3 ? -.75 : .75, 1.2 - (i % 3) * .42, .04)); } drops.visible = false; scene.add(drops);
@@ -214,5 +218,5 @@ export function mountVine(el, { variety = '', color, pins = true, onPick } = {})
   const ray = new THREE.Raycaster(); st.tap(n => { ray.setFromCamera(n, camera); const h = ray.intersectObjects([built, hose, top, face], true).find(x => x.object.userData.part); if (h) onPick?.(h.object.userData.part); });
   function view(name = 'all', ms = 800) { const w = Math.min(1, camera.aspect / 1.02), t = name === 'fruit' ? V(0, 3.4, 0) : name === 'roots' ? V(0, -1.4, 0) : name === 'top' ? V(0, 0, -2) : V(0, 1.55, -.4), d = (name === 'fruit' ? 6 : name === 'roots' ? 9 : name === 'top' ? 17 : 17) / Math.max(.5, w), k = name === 'top' ? V(.05, 1, .35) : V(-.3, name === 'roots' ? .08 : .17, 1); st.moveTo(t.clone().addScaledVector(k.normalize(), d), t, ms); }
   view('all', 0); show({});
-  return { show, light, view, resize: st.resize, has: id => !!anchors[id], _st: st, info: () => ({ triangles: st.renderer.info.render.triangles, calls: st.renderer.info.render.calls }), dispose() { clear(); [leafG, ballG].forEach(g => g.dispose()); flora.forEach(g => { g.leaf.dispose(); g.bloom?.dispose(); }); st.dispose(); el.classList.remove('v3-vine'); } };
+  return { show, light, view, resize: st.resize, has: id => !!anchors[id], _st: st, info: () => ({ triangles: st.renderer.info.render.triangles, calls: st.renderer.info.render.calls }), dispose() { clear(); gritS.dispose(); postG.dispose(); [leafG, ballG].forEach(g => g.dispose()); flora.forEach(g => { g.leaf.dispose(); g.bloom?.dispose(); }); st.dispose(); el.classList.remove('v3-vine'); } };
 }

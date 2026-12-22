@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122203';
+import { CONFIG } from './config.js?v=2026122204';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;

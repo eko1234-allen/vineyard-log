@@ -81,16 +81,6 @@ export function drawLeaf(g, x, y, size, rot, fill, vein) {
   g.restore();
 }
 
-// A clump of grape leaves on a see-through card, light greys to be tinted
-export function foliageTexture(seed = 3, n = 95) {
-  const r = rng(seed);
-  return texture(canvas(512, 512, (g, w, h) => {
-    for (let i = 0; i < n; i++) {
-      const t = i / n, v = Math.round(lerp(105, 250, t) * r(.88, 1)), x = r(w * .07, w * .93), y = r(h * .06, h * .95);
-      drawLeaf(g, x, y, r(40, 66), r(TAU), `rgb(${v},${v},${Math.round(v * .92)})`, `rgba(255,255,235,${.12 + .2 * t})`);
-    }
-  }));
-}
 // Bare winter canes on a card
 export function caneTexture(seed = 9) {
   const r = rng(seed);
@@ -181,7 +171,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     if (want < d) {   // zooming in heads for the pointer; zooming out backs straight away
       const b = cv.getBoundingClientRect(); camera.updateMatrixWorld();
       ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
-      const up = zoomPlane === 'ground' ? V(0, 1, 0) : camera.getWorldDirection(look), hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(up, controls.target), V());
+      const up = zoomPlane === 'ground' ? V(0, 1, 0) : camera.getWorldDirection(look), hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(up, zoomPlane === 'ground' ? V(0, 2.2, 0) : controls.target), V());
       if (hit) p.add(hit.sub(controls.target).clampLength(0, d * .8));
     }
     zoom = { want, p, at: zoom?.at }; ask();
@@ -224,6 +214,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
   const mo = new MutationObserver(onTheme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   const st = {
     visible: true, el, renderer, scene, camera, controls, overlay, ask, resize, tap, project, moveTo, before, after, onTheme: f => { themeWatch.push(f); f(isDark()); },
+    get slow() { return moving < sharp; },
     shadows() { renderer.shadowMap.needsUpdate = true; },
     dispose() {
       dead = true; cancelAnimationFrame(raf); clearTimeout(rest); ro.disconnect(); seen.disconnect(); mo.disconnect(); mq.removeEventListener('change', onTheme); controls.dispose();

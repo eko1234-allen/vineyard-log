@@ -3,7 +3,7 @@
 // Storage: each wine lot is a small document (lot-<id>); every reading, action and pick is a normal
 // log entry tagged with its lot, so it also shows in the Log and on the Data page. Details that have
 // no column of their own are written as "Label: value" lines in the entry's notes and read back.
-const V = '?v=2026122203';
+const V = '?v=2026122204';
 const GAL = 3.78541, TABLET_G = 0.44, KMBS = 0.57, PKA = 1.81, GAL_PER_TON = 150;
 const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
 const rd = (v, d = 1) => +Number(v).toFixed(d);
