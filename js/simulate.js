@@ -4,9 +4,9 @@
 //
 // Runs are worked out once per block, weather choice and plan, then kept, so dragging the date
 // only looks things up. Numbers come from js/sim.js; nothing here invents them.
-import { loadSeason, buildSeries, ensemble, SCENARIOS } from './season.js?v=2026122201';
-import { simulate, defaultPlan, PRACTICES, RISKS, riskLevel, riskGrid, sheepPlan } from './sim.js?v=2026122201';
-import { STAGE_NAME } from './guide.js?v=2026122201';
+import { loadSeason, buildSeries, ensemble, SCENARIOS } from './season.js?v=2026122202';
+import { simulate, defaultPlan, PRACTICES, RISKS, riskLevel, riskGrid, sheepPlan } from './sim.js?v=2026122202';
+import { STAGE_NAME } from './guide.js?v=2026122202';
 
 const DAY = 864e5;
 const LEVEL = { low: 'Low', moderate: 'Moderate', high: 'High' };
@@ -212,11 +212,11 @@ export async function renderSimulate(ctx, el, params) {
   const dead = (id, msg) => { const b = $(id); if (b) b.innerHTML = `<p class="muted">${esc(msg)}</p>`; };
   let fieldLoad = null, vineLoad = null, vineFor = '';
   function need3d() {
-    if (st.view === 'field' && !field && !fieldLoad) fieldLoad = import('./field3d.js?v=2026122201').then(m => { if (!alive) return; const box = $('#s-field'); box.textContent = '';
+    if (st.view === 'field' && !field && !fieldLoad) fieldLoad = import('./field3d.js?v=2026122202').then(m => { if (!alive) return; const box = $('#s-field'); box.textContent = '';
       field = m.mountField(box, { blocks: sceneBlocks(), features: M.features, center: [ctx.S.settings?.lat, ctx.S.settings?.lon], onPick: (kind, id) => { if (kind === 'block' && M.blocks.some(b => b.id === id)) pickBlock(id, true); } }); if (st.block !== 'all') { field.select(st.block); field.view(st.block); } show(); })
       .catch(e => { console.error(e); dead('#s-field', 'The 3D view could not open on this device. Everything below still works.'); });
     if (st.view === 'vine') { const b = one(), color = /verment|picpoul|blanc|chard|white/i.test(b.variety || '') ? 'white' : 'red', k = (b.variety || '') + color;
-      if (vineFor !== k) { vineFor = k; vineLoad = import('./vine3d.js?v=2026122201').then(m => { if (!alive || vineFor !== k) return; const box = $('#s-vine'); vine?.dispose?.(); box.textContent = '';
+      if (vineFor !== k) { vineFor = k; vineLoad = import('./vine3d.js?v=2026122202').then(m => { if (!alive || vineFor !== k) return; const box = $('#s-vine'); vine?.dispose?.(); box.textContent = '';
         vine = m.mountVine(box, { variety: b.variety, color, onPick: id => partWords(m.VINE_PARTS.find(p => p.id === id)) }); vine.parts = m.VINE_PARTS; partWords(null); show(); })
         .catch(e => { console.error(e); vineFor = ''; dead('#s-vine', 'The vine model could not open on this device.'); }); } }
   }

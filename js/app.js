@@ -1,12 +1,12 @@
-import { store } from './data.js?v=2026122201';
-import { loadWeather, WMO } from './weather.js?v=2026122201';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122201';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122201';
-import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122201';
-import { loadSeason } from './season.js?v=2026122201';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122201';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122201';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122201';
+import { store } from './data.js?v=2026122202';
+import { loadWeather, WMO } from './weather.js?v=2026122202';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122202';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122202';
+import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122202';
+import { loadSeason } from './season.js?v=2026122202';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122202';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122202';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122202';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -133,7 +133,7 @@ const lazy = (file, fn) => async (el, params) => {
   let mod; try { mod = await file(); } catch { el.innerHTML = '<div class="card">This page could not load. Check your connection, then open it again.</div>'; return null; }
   return el.isConnected ? mod[fn](ctx, el, params) : null;
 };
-const simulateMod = () => import('./simulate.js?v=2026122201'), cellarMod = () => import('./cellar.js?v=2026122201');
+const simulateMod = () => import('./simulate.js?v=2026122202'), cellarMod = () => import('./cellar.js?v=2026122202');
 const PAGES = { today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData,
   simulate: lazy(simulateMod, 'renderSimulate'), cellar: lazy(cellarMod, 'renderCellar'), photos: (el, params) => renderPhotos(ctx, el, params) };
 const HOSTED = new Set(['simulate', 'cellar', 'photos']);   // pages that get their own element and may return a clean-up function
