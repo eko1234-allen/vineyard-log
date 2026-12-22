@@ -7,7 +7,7 @@
 //
 // Units are feet: x east, z south, y up. It draws only when something changes, except while sheep are grazing.
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, foliageTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026122202';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, foliageTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026122203';
 
 const FT = 364567;   // feet in one degree of latitude
 const POST = 20, ROW_INSET = 6;
@@ -88,7 +88,7 @@ export function mountField(el, { blocks = [], features = [], center, onPick } = 
   const own = blocks.filter(b => b.polygon?.length > 2 && b.status !== 'removed');
   const all = own.flatMap(b => b.polygon), O = center?.[0] != null ? center : all.length ? [all.reduce((s, p) => s + p[0], 0) / all.length, all.reduce((s, p) => s + p[1], 0) / all.length] : [0, 0];
   const kx = FT * Math.cos(O[0] * Math.PI / 180), XZ = ([la, lo]) => [(lo - O[1]) * kx, -(la - O[0]) * FT];
-  const st = stage(el, { fov: 40, near: 1, far: 6000, tone: 1.02 }), { scene, camera, controls, renderer } = st;
+  const st = stage(el, { fov: 40, near: 1, far: 6000, tone: 1.02, zoomPlane: 'ground' }), { scene, camera, controls, renderer } = st;
   controls.maxPolarAngle = 1.53; controls.minDistance = 8; controls.maxDistance = 1800; controls.screenSpacePanning = false;
 
   // ---------- light, sky and the land around
