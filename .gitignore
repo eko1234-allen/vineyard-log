@@ -2,3 +2,4 @@ node_modules/
 *.local.sql
 private-*.sql
 .DS_Store
+*profile*.json

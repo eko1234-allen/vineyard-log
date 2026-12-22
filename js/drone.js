@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122106';
+import { CONFIG } from './config.js?v=2026122201';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -140,7 +140,13 @@ function inPoly([y, x], pts) {
   return inside;
 }
 export function blockFor(blocks, item) {
-  const pts = item.track?.length ? item.track : okSpot(item.lat, item.lon) ? [[item.lat, item.lon]] : [];
+  let pts = item.track?.length ? item.track : okSpot(item.lat, item.lon) ? [[item.lat, item.lon]] : [];
+  // A tilted photo shows the ground ahead of the drone, not under it: follow the camera down to the vines
+  if (!item.track?.length && pts.length && item.height_m > 1 && item.heading != null && item.pitch < -12 && item.pitch > -80) {
+    const m = Math.min(80, item.height_m / Math.tan(-item.pitch * Math.PI / 180)), h = item.heading * Math.PI / 180, [la, lo] = pts[0];
+    const aim = [la + m * Math.cos(h) / 111320, lo + m * Math.sin(h) / (111320 * Math.cos(la * Math.PI / 180))];
+    if (blocks.some(b => b.polygon?.length && inPoly(aim, b.polygon))) pts = [aim];
+  }
   if (!pts.length) return null;
   let best = null, bestN = 0;
   for (const b of blocks) {

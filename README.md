@@ -5,23 +5,32 @@ photos, spreadsheets, lab results, sprays and harvests, all searchable and tied 
 It also pulls live weather for the vineyard and explains what the forecast means for the vines,
 adjusting to each block's growth stage and vine age as the vineyard matures.
 
-- **Today**: current weather, 10-day forecast, vine guidance (frost, heat, rain and disease,
-  powdery mildew risk, water deficit, wind), season growing degree days and rainfall, block status.
-- **Log**: add anything with a file, block, date, tags and measurements; full-text search (including
-  the contents of spreadsheets); filter by type, block and date; play audio and video, preview spreadsheets.
-- **Measure**: measurement sheets from viticulture coursework (soil tests, petiole nutrients, stem water
-  potential, phenology, young-vine growth, canopy and point quadrat, pruning weights and Ravaz, bud dissection,
-  crop estimates, brix/pH/TA, disease and pest scouting, cover crop). Several readings in one box are averaged and
-  their spread kept. Today suggests the sheets that fit each block's growth stage and vine age. Sheets live in
-  `js/protocols.js`; add a line there to add a measurement.
-- **Scout map**: in the field, *Report what I see* takes a photo, records what it is and how bad, and pins it
-  where you stand (phone location). The map turns those reports, plus scouting sheets, into a disease and pest
-  pressure heatmap, filterable by problem and time.
-- **Photos to take** (Today): a checklist of photos that keep the record complete for each block's stage and
-  vine age; it checks itself off when the photo is saved. The list lives in `js/photos.js`.
-- **Blocks**: satellite map; draw a block's outline and its acreage is calculated; variety, clone,
-  rootstock, planting year, spacing (vine count estimate), status, observed growth stage.
-- **Data**: GDD, temperature, monthly rainfall, any logged measurement by block over time, yield per acre.
+Five sections:
+
+- **Today**: weather and 10-day forecast, risks this week (disease, pests, frost, erosion), what the weather means for
+  the vines, wines that need attention, photos to take and sheets to measure.
+- **Vineyard**: the vineyard in 3D from the block outlines, and a close-up vine with its parts. A date slider plays the
+  season using measured weather, the 16-day forecast, then typical or what-if weather. Below it: growth charts and key
+  dates with a likely range, risks by block, *Try a practice* (pruning, water, cover crop, sprays, compost, tillage)
+  against the current plan, sheep planning, and how it all works. *Block map* holds outlines and block facts.
+- **Scout**: photo reports pinned where you stand and a problem heatmap; every photo in one gallery with zoom and a
+  then-and-now slider; drone photos, video and 3D models.
+- **Cellar**: bin-by-bin harvest weigh-in with season totals per block, and wine lots with readings, actions,
+  ferment curves, alerts and calculators.
+- **Records**: the searchable log, measurement sheets from viticulture coursework, and charts.
+
+## Code map
+
+`js/sim.js` is the growth, disease, pest, practice, sheep and ferment model (no page code; sources are linked beside each
+rule). `js/season.js` builds the weather it runs on. `js/simulate.js` is its page. `js/field3d.js`, `js/vine3d.js` and
+`js/kit3d.js` draw the 3D views (three.js). `js/cellar.js` and `js/gallery.js` are the Cellar and Photos pages.
+`js/data.js` stores everything; named documents (block facts, the plan, wine lots) are hidden log entries of kind
+`appdata`, so features don't need new database columns. The model gives direction and timing, not exact amounts.
+
+A private *setup file* (JSON, `_file: "vineyard-profile"`) can fill in block nicknames, plant source, soil, cover crop,
+trees, buildings and wines. Load it from Today or Vineyard settings. Never commit one.
+
+For a release, change the version stamp everywhere it appears: every `?v=`, `CACHE` in `sw.js` and `version.json`.
 
 ## Sharper map imagery
 

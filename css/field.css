@@ -1,0 +1,13 @@
+/* 3D views (js/field3d.js and js/vine3d.js). Give the holder a height; .v3 is a ready-made one. */
+.v3{position:relative;height:min(64vh,600px);min-height:340px;border-radius:14px;overflow:hidden;background:linear-gradient(light-dark(#a6cbe6,#15212f),light-dark(#e6eee6,#26343c))}
+.v3-vine{background:linear-gradient(light-dark(#cfe3ef,#17242f),light-dark(#f1f4e8,#24332d))}
+.v3-over{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.v3-lab{position:absolute;left:0;top:0;pointer-events:auto;min-height:32px;padding:4px 11px;border:0;border-radius:999px;background:light-dark(rgb(255 255 255/.92),rgb(24 31 23/.9));color:light-dark(#1d2419,#eef2e9);font-size:14px;line-height:1.15;white-space:nowrap;cursor:pointer;box-shadow:0 1px 5px rgb(0 0 0/.28)}
+.v3-lab::after{content:"";position:absolute;inset:-5px}
+.v3-lab b{font-weight:700}.v3-lab span{display:block;font-size:12px;opacity:.75}.v3-lab span:empty{display:none}
+.v3-lab[aria-pressed=true]{background:#ffd45e;color:#2a2005}
+.v3-pin{position:absolute;left:0;top:0;pointer-events:auto;width:30px;height:30px;padding:0;border-radius:50%;border:2px solid #284a22;background:rgb(255 255 255/.95);color:#1d2419;font-size:14px;font-weight:700;line-height:1;cursor:pointer}
+.v3-pin::after{content:"";position:absolute;inset:-6px}
+.v3-pin[aria-pressed=true]{background:#ffd45e;border-color:#2a2005;z-index:2}
+.v3-pin.cut{border-color:#9b2335}
+@media(max-width:600px){.v3-lab{font-size:12px;padding:3px 9px}.v3-lab span{display:none}.v3-pin{width:26px;height:26px;font-size:12px}}
