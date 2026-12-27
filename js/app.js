@@ -1,12 +1,12 @@
-import { store } from './data.js?v=2026122204';
-import { loadWeather, WMO } from './weather.js?v=2026122204';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122204';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122204';
-import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122204';
-import { loadSeason } from './season.js?v=2026122204';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122204';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122204';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122204';
+import { store } from './data.js?v=2026122701';
+import { loadWeather, WMO } from './weather.js?v=2026122701';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122701';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122701';
+import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122701';
+import { loadSeason } from './season.js?v=2026122701';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122701';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122701';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122701';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -133,7 +133,7 @@ const lazy = (file, fn) => async (el, params) => {
   let mod; try { mod = await file(); } catch { el.innerHTML = '<div class="card">This page could not load. Check your connection, then open it again.</div>'; return null; }
   return el.isConnected ? mod[fn](ctx, el, params) : null;
 };
-const simulateMod = () => import('./simulate.js?v=2026122204'), cellarMod = () => import('./cellar.js?v=2026122204');
+const simulateMod = () => import('./simulate.js?v=2026122701'), cellarMod = () => import('./cellar.js?v=2026122701');
 const PAGES = { today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData,
   simulate: lazy(simulateMod, 'renderSimulate'), cellar: lazy(cellarMod, 'renderCellar'), photos: (el, params) => renderPhotos(ctx, el, params) };
 const HOSTED = new Set(['simulate', 'cellar', 'photos']);   // pages that get their own element and may return a clean-up function
@@ -172,11 +172,11 @@ const ctx = {
 async function loadSetup(file) {
   const p = JSON.parse(await file.text());
   if (p._file !== 'vineyard-profile') throw new Error('That is not a vineyard setup file.');
-  const { log_entries = [], ...rest } = p, old = S.profile || {};
+  const { log_entries = [], terrain, was = {}, ...rest } = p, old = S.profile || {};
   const blocks = { ...rest.blocks };
-  for (const [k, v] of Object.entries(old.blocks || {})) blocks[k] = { ...blocks[k], ...v };   // anything you typed in the app wins
+  for (const [k, v] of Object.entries(old.blocks || {})) { const mine = Object.entries(v).filter(([f, x]) => JSON.stringify(x) !== JSON.stringify(was[k]?.[f])); blocks[k] = { ...blocks[k], ...Object.fromEntries(mine) }; }   // anything you typed in the app wins; facts an older setup file got wrong (`was`) do not
   const next = { ...old, ...rest, blocks, sheep: { ...rest.sheep, ...old.sheep } };
-  await store.saveDoc('profile', next); S.profile = next;
+  await store.saveDoc('profile', next); S.profile = next; if (terrain) await store.saveDoc('terrain', terrain);
   let n = 0;
   for (const e of log_entries) {
     const tag = 'setup-' + e.key;
@@ -192,7 +192,7 @@ function setupPicker(el) {
     catch (err) { toast('Could not load that file: ' + err.message, 5000); }
   });
 }
-const setupBanner = () => canEdit() && S.blocks.length && !S.profile?.blocks ? `<div class="banner row"><span style="flex:1 1 240px"><b>One file to add.</b> Load your vineyard setup file to fill in block names, plant source, cover crop, trees and buildings, and your 2026 wines.</span><label class="btn small filebtn">Choose setup file<input type="file" data-setup accept=".json,application/json"></label></div>` : '';
+const setupBanner = () => { const first = !S.profile?.blocks; return canEdit() && S.blocks.length && (first || !(S.profile.version >= 2)) ? `<div class="banner row"><span style="flex:1 1 240px"><b>One file to add.</b> ${first ? 'Load your vineyard setup file to fill in block names, plant source, cover crop, trees and buildings, and your 2026 wines.' : 'Load your new vineyard setup file to put the real ground, buildings, creek and trees in the 3D view. What you typed in the app stays.'}</span><label class="btn small filebtn">Choose setup file<input type="file" data-setup accept=".json,application/json"></label></div>` : ''; };
 
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';

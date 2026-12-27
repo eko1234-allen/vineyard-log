@@ -171,7 +171,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     if (want < d) {   // zooming in heads for the pointer; zooming out backs straight away
       const b = cv.getBoundingClientRect(); camera.updateMatrixWorld();
       ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
-      const up = zoomPlane === 'ground' ? V(0, 1, 0) : camera.getWorldDirection(look), hit = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(up, zoomPlane === 'ground' ? V(0, 2.2, 0) : controls.target), V());
+      const up = zoomPlane === 'ground' ? V(0, 1, 0) : camera.getWorldDirection(look), hit = st.ground ? st.ground(ray.ray) : ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(up, zoomPlane === 'ground' ? V(0, 2.2, 0) : controls.target), V());
       if (hit) p.add(hit.sub(controls.target).clampLength(0, d * .8));
     }
     zoom = { want, p, at: zoom?.at }; ask();

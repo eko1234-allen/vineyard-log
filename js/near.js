@@ -2,8 +2,8 @@
 // trunks, wires, cover crop plants, stones. Farther off, field3d.js draws lighter versions of the same things.
 // Every plant is built once at full size; a few numbers per block then set how much of it has grown (see `grow`).
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2026122204';
-import { drawLeafFace } from './vine3d.js?v=2026122204';
+import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2026122701';
+import { drawLeafFace } from './vine3d.js?v=2026122701';
 
 // Same answer every time for the same plant position, so plants stay put as the camera moves
 export const hash = (a, b = 0, c = 0) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177); h = Math.imul(h ^ h >>> 13, 1103515245); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
@@ -179,31 +179,61 @@ export function rockGeometry(seed = 5) {
   const b = new Bag(); b.add(shapeOf(g), new THREE.Matrix4(), { base: V() }); g.dispose(); return b.done();
 }
 
-// ---------- trees: forked limbs, then leaves (single ones close up, sprigs far away)
-export function treeGeometry(oak, seed) {
-  const r = rng(seed), wood = new Bag(), far = new Bag(), near = new Bag(), tips = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
+// ---------- trees and shrubs, one recipe per species. `r` is the crown radius and `tall` the height of a typical grown one, in feet.
+// season: day of year and leaf colour. bare: [day leaves fall, day bare, day new leaves start, day full], or null when evergreen.
+const EVER = (a, b) => [[1, a], [110, b], [170, a], [366, a]];
+export const SPECIES = {
+  'valley oak': { r: 26, tall: 56, trunk: 10, rad: 1.15, tilt: [.6, 1.2], droop: .05, kids: 5, bark: '#8b8276', leaf: [.44, 1], blob: 3.3, season: [[1, '#a89c74'], [75, '#b9bf7c'], [100, '#a3b864'], [150, '#6f8d47'], [260, '#75853f'], [310, '#a98a45'], [366, '#a89c74']], bare: [305, 345, 72, 104] },
+  'coast live oak': { r: 20, tall: 34, trunk: 6, rad: 1.1, tilt: [.95, 1.4], droop: .02, kids: 5, bark: '#6d655c', leaf: [.3, .9], blob: 3, dense: 1.25, season: EVER('#55703a', '#7c9248'), bare: null },
+  'white alder': { r: 11, tall: 58, leader: 48, rad: .8, bark: '#aaa396', leaf: [.4, 1.1], blob: 2.4, season: [[1, '#8f7f6d'], [55, '#9a8a6c'], [80, '#8fb055'], [150, '#5f8f42'], [280, '#6e8a3f'], [320, '#96894a'], [366, '#8f7f6d']], bare: [310, 340, 58, 88] },
+  'willow': { r: 12, tall: 24, stems: 5, trunk: 7, rad: .5, tilt: [.35, .75], droop: -.02, kids: 3, bark: '#877a5e', leaf: [.62, .3], blob: 2.6, season: [[1, '#a99f55'], [50, '#c3c257'], [85, '#a7bb55'], [160, '#7f9f55'], [290, '#a3a04a'], [330, '#c0a646'], [366, '#a99f55']], bare: [318, 350, 45, 72] },
+  'bay laurel': { r: 13, tall: 42, stems: 3, trunk: 10, rad: .7, tilt: [.35, .7], droop: 0, kids: 4, bark: '#6b6259', leaf: [.42, .42], blob: 2.6, dense: 1.3, season: EVER('#4d6b34', '#7f9a45'), bare: null },
+  'shrub': { r: 3.1, tall: 5, bush: 60, leaf: [.17, .8], blob: .9, bark: '#6b5c4a', season: EVER('#5b7440', '#7d9550'), bare: null },
+  'hedge': { r: 3.4, tall: 6.5, bush: 70, leaf: [.17, .8], blob: 1, bark: '#6b5c4a', season: EVER('#5a6b39', '#76893f'), bare: null },
+  'lavender': { r: 1.9, tall: 2.6, bush: 46, spiky: true, leaf: [.3, .16], blob: .5, bark: '#7c7462', season: EVER('#8f9c84', '#9aa88a'), bare: null },
+  'young tree': { r: 3, tall: 7.5, trunk: 2.2, rad: .12, tilt: [.5, .9], droop: 0, kids: 3, small: .2, bark: '#7d6d5b', leaf: [.24, .8], blob: .9, season: [[1, '#a89c74'], [90, '#a7c063'], [160, '#7a9c4c'], [300, '#a59a48'], [366, '#a89c74']], bare: [312, 338, 74, 100] },
+};
+export const speciesOf = n => SPECIES[n] ? n : 'valley oak';
+export function treeGeometry(kind, seed) {
+  const sp = SPECIES[speciesOf(kind)], r = rng(seed), wood = new Bag(), far = new Bag(), near = new Bag(), tips = [], twigs = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), k0 = sp.small || 1;
   const limb = (p, dir, len, rad, depth) => {
-    rad = Math.min(rad, [.13, .34, 1, 9][depth]);
-    const n = 5, pts = [p.clone()], d = dir.clone(); for (let i = 0; i < n; i++) { d.add(V(r(-.2, .2), r(-.08, .16), r(-.2, .2))).normalize(); pts.push(pts.at(-1).clone().addScaledVector(d, len / n)); }
+    rad = Math.min(rad, [.13, .34, 1, 9][depth] * k0);
+    const n = 5, pts = [p.clone()], d = dir.clone(); for (let i = 0; i < n; i++) { d.add(V(r(-.2, .2), r(-.08, .16) - (depth < 2 ? (sp.droop || 0) * 4 : 0), r(-.2, .2))).normalize(); pts.push(pts.at(-1).clone().addScaledVector(d, len / n)); }
     const end = pts.at(-1); wood.tube(pts, t => rad * (depth ? 1 - .4 * t + (depth > 2 ? .5 * Math.exp(-t * 9) : 0) : 1 - .92 * t), { sides: depth > 2 ? 10 : depth > 1 ? 6 : depth ? 4 : 3, rough: depth > 2 ? .1 : 0 });
-    if (depth < 2) tips.push(end, pts[3]); if (!depth) return;
+    if (depth < 2) { end.d = d.clone(); pts[3].d = d.clone(); tips.push(end, pts[3]); if (sp.bare) { const lowp = pts[1].clone().lerp(pts[2], .5); lowp.d = d.clone(); lowp.twig = true; twigs.push(lowp); } } if (!depth) return;
     limb(end.clone().addScaledVector(d, -rad * .5), d, len * .72, rad * .6, depth - 1);   // the limb runs on; the rest branch off along it
-    const kids = depth > 2 ? 4 : 3, spin = r(TAU); for (let i = 0; i < kids; i++) { const a = spin + i / kids * TAU + r(-.4, .4), tilt = oak ? r(.8, 1.2) : r(.45, .85), e = V(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt)).lerp(d, .2).normalize(); limb(pts[depth > 2 ? 4 + i % 2 : 2 + i % 3], e, len * r(.6, .85), rad * r(.34, .46), depth - 1); }
+    const kids = depth > 2 ? sp.kids : 3, spin = r(TAU); for (let i = 0; i < kids; i++) { const a = spin + i / kids * TAU + r(-.4, .4), tilt = r(...sp.tilt), e = V(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt)).lerp(d, .2).normalize(); limb(pts[depth > 2 ? 4 + i % 2 : 2 + i % 3], e, len * r(.6, .85), rad * r(.34, .46), depth - 1); }
   };
-  limb(V(0, -.5, 0), V(.04, 1, .03), oak ? 11 : 16, oak ? 1.5 : .9, 3);
-  let c = V(); tips.forEach(t => c.add(t)); c.divideScalar(tips.length); const quad = shapeOf(new THREE.PlaneGeometry(1, 1)), one = { p: [-.5, 0, 0, -.2, .05, .2, .16, .05, .19, .5, -.05, 0, .16, .05, -.19, -.2, .05, -.2], n: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], u: [0, .5, .3, 1, .7, 1, 1, .5, .7, 0, .3, 0], i: [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5] }, hi = tips.reduce((m, t) => Math.max(m, t.y), 0), lo = tips.reduce((m, t) => Math.min(m, t.y), 99);
+  if (sp.bush) {   // many short stems from the ground, leaves on a dome (or a spray of spikes)
+    for (let i = 0; i < sp.bush; i++) { const a = i * 2.4 + r(.4), q = Math.sqrt((i + .5) / sp.bush), up = Math.sqrt(1 - q * q * .82), t = V(Math.cos(a) * q * sp.r * .85, sp.tall * (.2 + .68 * up) * r(.82, 1.08), Math.sin(a) * q * sp.r * .85); tips.push(t); if (!sp.spiky) tips.push(t.clone().multiplyScalar(r(.5, .72)).add(V(r(-.3, .3), r(-.2, .2), r(-.3, .3)))); if (i % 2 === 0) wood.tube([V(Math.cos(a) * .15, -.2, Math.sin(a) * .15), t.clone().multiplyScalar(.5).add(V(0, .3, 0)), t], u => .05 - .035 * u, { sides: 3 }); }
+  } else if (sp.leader) {   // one straight stem with tiers of light side branches, narrowing to the top
+    const top = sp.leader, P = Array.from({ length: 11 }, (_, i) => { const t = i / 10; return V(Math.sin(t * 5 + seed) * .7 * t, lerp(-.5, top, t), Math.cos(t * 4 + seed) * .7 * t); }); wood.tube(P, t => sp.rad * (1 - .86 * t + .4 * Math.exp(-t * 26)), { sides: 9, rough: .05 }); tips.push(P[10].clone());
+    for (let i = 0; i < 30; i++) { const t = lerp(.26, .97, i / 29), f = t * 10, j = Math.min(9, Math.floor(f)), root = P[j].clone().lerp(P[j + 1], f - j), a = i * 2.4 + r(.6), long = (1.6 + 7.4 * Math.sqrt(Math.max(0, 1 - ((t - .52) / .47) ** 2))) * r(.8, 1.15), end = root.clone().add(V(Math.cos(a) * long, long * r(.25, .55), Math.sin(a) * long)), m = root.clone().lerp(end, .5).add(V(0, r(-.3, .5), 0)); wood.tube([root, m, end], u => .17 * (1.1 - t) * (1.5 - 1.2 * u) + .02, { sides: 4 });
+      end.d = end.clone().sub(root).normalize(); const half = m.clone().lerp(end, .45); half.d = end.d; tips.push(end, half); for (let q = 0; q < 3; q++) { const b = m.clone().lerp(end, q / 3), e = b.clone().add(V(r(-2.6, 2.6), r(.2, 2.2), r(-2.6, 2.6))); wood.tube([b, e], u => .05 - .035 * u, { sides: 3 }); tips.push(e); } }
+  } else for (let i = 0, n = sp.stems || 1; i < n; i++) { const a = i / n * TAU + r(.5), l = n > 1 ? r(.18, .42) : .04; limb(V(n > 1 ? Math.cos(a) * .7 : 0, -.5, n > 1 ? Math.sin(a) * .7 : 0), V(Math.cos(a) * l, 1, Math.sin(a) * l).normalize(), sp.trunk * r(.85, 1.1), sp.rad, n > 1 ? 2 : 3); }
+  let c = V(); tips.forEach(t => c.add(t)); c.divideScalar(tips.length); const quad = shapeOf(new THREE.PlaneGeometry(1, 1)), lw = sp.leaf[1], one = { p: [-.5, 0, 0, -.2, .05, .2 * lw, .16, .05, .19 * lw, .5, -.05, 0, .16, .05, -.19 * lw, -.2, .05, -.2 * lw], n: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], u: [0, .5, .3, 1, .7, 1, 1, .5, .7, 0, .3, 0], i: [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5] }, hi = tips.reduce((m, t) => Math.max(m, t.y), 0), lo = tips.reduce((m, t) => Math.min(m, t.y), 99), B = sp.blob;
   const face = (bag, from, p) => { const n = p.clone().sub(c).normalize(); n.y += .35; n.normalize(); for (let i = from; i < bag.count; i++) { bag.n[i * 3] = lerp(bag.n[i * 3], n.x, .75); bag.n[i * 3 + 1] = lerp(bag.n[i * 3 + 1], n.y, .75); bag.n[i * 3 + 2] = lerp(bag.n[i * 3 + 2], n.z, .75); } };
-  for (const t of tips) {
-    for (let i = 0; i < 4; i++) { const q = t.clone().add(V(r(-2.4, 2.4), r(-.6, 2.4), r(-2.4, 2.4))); near.tube([t, t.clone().lerp(q, .5).add(V(r(-.3, .3), r(-.2, .4), 0)), q], k => .05 - .04 * k, { sides: 3, rand: 2, color: [.55, .5, .45] }); }
-    for (let i = 0; i < 7; i++) { const p = t.clone().add(V(r(-3, 3), r(-2, 2), r(-3, 3))), s = r(3.8, 5.6), v = (.55 + .5 * smooth(lo - 2, hi, p.y)) * r(.85, 1.1), from = far.count; far.add(quad, M.compose(p, Q.setFromEuler(E.set(r(-1, 1), r(TAU), r(TAU))), V(s, s, s)), { color: [v, v, v], base: p, k: [0, r(), 0] }); face(far, from, p); }
-    for (let i = 0; i < 105; i++) { const a = r(TAU), q = Math.cbrt(r()) * 3.5, h = r(-1, 1), w = Math.sqrt(1 - h * h), p = t.clone().add(V(Math.cos(a) * w * q, h * q * .75, Math.sin(a) * w * q)), s = r(.32, .58), v = (.5 + .55 * smooth(lo - 2, hi, p.y)) * r(.78, 1.18), from = near.count; near.add(one, M.compose(p, Q.setFromEuler(E.set(r(-1.1, 1.1), r(TAU), r(-1.1, 1.1))), V(s, s, s)), { color: [v * r(.95, 1.1), v, v * r(.8, 1)], base: p, k: [0, r(), 0] }); face(near, from, p); }
+  const every = tips.length > 170 ? 5 : 7, leaves = Math.min(150, Math.round(17000 / tips.length)) * (sp.dense || 1), grown = Math.sqrt(105 / (17000 / tips.length)), fat = clamp(grown, 1, 1.35);
+  for (const [ti, t] of tips.entries()) {
+    const small = B < 1.5; if (!small) for (let i = 0; i < 3; i++) { const q = t.clone().add(V(r(-.7, .7) * B, r(-.2, .7) * B, r(-.7, .7) * B)); near.tube([t, t.clone().lerp(q, .5).add(V(r(-.3, .3), r(-.2, .4), 0)), q], k => .05 - .04 * k, { sides: 3, rand: 2, color: [.55, .5, .45] }); }
+    for (let i = 0; i < (small ? 2 : every); i++) { const p = t.clone().add(V(r(-.9, .9) * B, r(-.6, .6) * B, r(-.9, .9) * B)), s = r(1.15, 1.7) * B, v = (.55 + .5 * smooth(lo - 2, hi, p.y)) * r(.85, 1.1), from = far.count; far.add(quad, M.compose(p, Q.setFromEuler(E.set(r(-1, 1), r(TAU), r(TAU))), V(s, s, s)), { color: [v, v, v], base: p, k: [0, r(), 0] }); face(far, from, p); }
+    for (let i = 0; i < leaves * (small ? .9 : 1); i++) {
+      const a = r(TAU), q = Math.cbrt(r()) * 1.05 * B, h = r(-1, 1), w = Math.sqrt(1 - h * h), p = t.clone().add(V(Math.cos(a) * w * q, h * q * .75, Math.sin(a) * w * q)), s = sp.leaf[0] * r(.72, 1.3) * (small ? 1 : fat), v = (.5 + .55 * smooth(lo - 2, hi, p.y)) * r(.78, 1.18), from = near.count;
+      near.add(one, M.compose(p, Q.setFromEuler(sp.spiky ? E.set(r(-.4, .4), Math.atan2(-t.z, t.x) + r(-.5, .5), r(.7, 1.4)) : E.set(r(-1.1, 1.1), r(TAU), r(-1.1, 1.1))), V(s, s, s)), { color: [v * r(.95, 1.1), v, v * r(.8, 1)], base: p, k: [0, r(), 0] }); face(near, from, p);
+    }
   }
-  return { wood: wood.done(), far: far.done(), near: near.done(), tips: tips.length };
+  // Bare twigs: slivers fanning out from every branch end, so a winter crown reads as a haze of fine wood
+  if (sp.bare && !sp.small) {
+    const from = [...tips, ...twigs], n = Math.min(24, Math.round(5200 / from.length)), q = V(), side = V(), nn = V(), sliver = (p, dir, l, w) => { side.crossVectors(dir, V(r(-1, 1), r(-1, 1), r(-1, 1))).normalize(); nn.crossVectors(side, dir).normalize(); const o = wood.count; wood.vert(p.clone().addScaledVector(side, w), nn, 0, 0, [1, 1, 1], p, [0, 1, 0]); wood.vert(p.clone().addScaledVector(side, -w), nn, .1, 0, [1, 1, 1], p, [0, 1, 0]); const e = p.clone().addScaledVector(dir, l); wood.vert(e, nn, .05, l, [1, 1, 1], p, [0, 1, 0]); wood.i.push(o, o + 1, o + 2); };
+    for (const t of from) { const d = t.d || V(0, 1, 0); for (let i = 0; i < n; i += 3) { q.copy(d).add(V(r(-.9, .9), r(-.35, .8), r(-.9, .9))).normalize(); const l = r(.45, .95) * B, p = t.clone().addScaledVector(d, -r(.9) * B); sliver(p, q, l, .035); for (let k = 0; k < 2; k++) sliver(p.clone().addScaledVector(q, l * r(.3, .75)), q.clone().add(V(r(-.7, .7), r(-.3, .7), r(-.7, .7))).normalize(), l * r(.4, .75), .022); } }
+  }
+  // How wide and tall this one came out, so it can be scaled to the crown seen in the aerial photo
+  const wide = tips.map(t => Math.hypot(t.x, t.z)).sort((a, b) => a - b); return { wood: wood.done(), far: far.done(), near: near.done(), tips: tips.length, r: wide[Math.floor(wide.length * .93)] + B * .8, tall: hi + B * .7 };
 }
 
 // ---------- keeps the detailed plants around the camera
 // B: the blocks from field3d.js. roads: [{ pts, half }]. solid: building outlines. Call sync() after a state change; tick() runs before each frame.
-export function mountNear({ st, B, trees = [], roads = [], solid = [], ground, inside, dirt }) {
+export function mountNear({ st, B, trees = [], roads = [], solid = [], paved = [], ground, inside, high = () => 0 }) {
   const { scene, camera, controls } = st, phone = Math.min(innerWidth, innerHeight) < 600, eye = { value: V(0, 1e6, 0) }, R = { a: new THREE.Vector2(), b: new THREE.Vector2(), card: new THREE.Vector2(), p1: new THREE.Vector2(), p2: new THREE.Vector2(), tuft: new THREE.Vector2(), rock: new THREE.Vector2(), t1: new THREE.Vector2(), t2: new THREE.Vector2(), all: new THREE.Vector2(0, 1e9) };
   let level = 0; const ranges = q => { if (q === level) return; level = q; const a = 21 * q, b = 66 * q, p = 25 * q, t = 64 * q; R.a.set(0, a); R.b.set(a, b); R.card.set(b, 1e9); R.p1.set(0, p); R.p2.set(p, t); R.tuft.set(t, 1e9); R.rock.set(0, 21 * q); R.t1.set(0, 62 * q); R.t2.set(62 * q, 1e9); };
   const base = phone ? .62 : 1; ranges(base);
@@ -245,33 +275,34 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], ground, i
   for (const [i, range] of [R.p1, R.p2].entries()) { leafMat.push(grow(std({ side: THREE.DoubleSide, roughness: .8 }), eye, range, { center: 0 })); bloomMat.push(grow(std({ side: THREE.DoubleSide }), eye, range, { center: 0 })); }
   const plantPool = (kind, v, tier) => plants[kind + v + tier] ||= (() => { const g = sproutGeometry(kind, 40 + v * 13 + kind.length, !tier), cap = tier ? 9000 : 3600; return { leaf: pool(g.leaf, leafMat[tier], cap, { cast: !tier, color: true }), bloom: g.bloom ? pool(g.bloom, bloomMat[tier], cap, { cast: false }) : null }; })();
   const rockM = grow(std({ roughness: 1 }), eye, R.rock, { center: 0 }), rocks = [1, 2].map(s => pool(rockGeometry(s * 5), rockM, 2600, { color: true, cast: !phone }));
-  const nearTrees = trees.map(t => { const m = pool(t.geo.near, grow(std({ side: THREE.DoubleSide, roughness: .75 }), eye, R.t1, { center: 0 }), 10, { color: true }); return { ...t, m }; });
+  const nearTrees = trees.map(t => { const m = pool(t.geo.near, grow(std({ side: THREE.DoubleSide, roughness: .75 }), eye, R.t1, { center: 0 }), Math.min(t.list.length, t.small ? 60 : 8), { color: true }); return { ...t, m }; });
 
-  const put = (m, x, y, z, a, sx, sy, sz, c) => { if (m.count >= m.instanceMatrix.count) return; Q.setFromAxisAngle(UP, a); m.setMatrixAt(m.count, M.compose(P.set(x, y, z), Q, S.set(sx, sy, sz))); if (c) m.setColorAt(m.count, c); m.count++; };
+  const FWD = V(0, 0, 1), Q2 = new THREE.Quaternion();
+  const put = (m, x, y, z, a, sx, sy, sz, c, tilt = 0) => { if (m.count >= m.instanceMatrix.count) return; Q.setFromAxisAngle(UP, a); if (tilt) Q.multiply(Q2.setFromAxisAngle(FWD, tilt)); m.setMatrixAt(m.count, M.compose(P.set(x, y + high(x, z), z), Q, S.set(sx, sy, sz))); if (c) m.setColorAt(m.count, c); m.count++; };
   const roadAt = (x, z, near) => near.some(r => r.segs.some(([a, b]) => { const dx = b.x - a.x, dz = b.z - a.z, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)); return Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < r.half; }));
   const lastEye = V(0, 1e6, 0), lastDir = V(); let force = true, lastFill = 0, shown = false;
   const all = () => [...B.flatMap(o => (o.near || []).flatMap(n => [n.leaf, n.shoot, n.wood, n.fruit, n.steel])), ...Object.values(plants).flatMap(p => p.bloom ? [p.leaf, p.bloom] : [p.leaf]), ...rocks, ...nearTrees.map(t => t.m)];
 
   function fill() {
-    const e = camera.position, half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + .3, cosA = Math.cos(half); camera.getWorldDirection(dir);
-    const seen = (x, y, z, pad) => { const dx = x - e.x, dy = y - e.y, dz = z - e.z, d = Math.hypot(dx, dy, dz); return d < pad || (dx * dir.x + dy * dir.y + dz * dir.z) / d > cosA - pad / d * .6; };
+    const e = camera.position, G = high(e.x, e.z), eh = Math.max(0, e.y - G), half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + .3, cosA = Math.cos(half); camera.getWorldDirection(dir);
+    const seen = (x, y, z, pad) => { const dx = x - e.x, dy = y - eh, dz = z - e.z, d = Math.hypot(dx, dy, dz); return d < pad || (dx * dir.x + dy * dir.y + dz * dir.z) / d > cosA - pad / d * .6; };
     for (const m of all()) m.count = 0;
-    if (e.y < R.b.y + 8 && B.some(o => o.planted)) {
+    if (eh < R.b.y + 8 && B.some(o => o.planted)) {
       for (const o of B) { if (!o.planted) continue;
         for (let i = 0; i < o.vines.length; i++) {
           const v = o.vines[i], dx = v.p[0] - e.x, dz = v.p[1] - e.z; if (Math.abs(dx) > R.b.y + 6 || Math.abs(dz) > R.b.y + 6) continue;
-          const d = Math.hypot(dx, dz, e.y - 3); if (d > R.b.y + 5 || !seen(v.p[0], 3, v.p[1], 9)) continue; if (!ready) vineSets();
+          const d = Math.hypot(dx, dz, e.y - 3 - o.vines[i].y); if (d > R.b.y + 5 || !seen(v.p[0], 3, v.p[1], 9)) continue; if (!ready) vineSets();
           for (const n of o.near) {
             if (d < n.range.x - 5 || d > n.range.y + 5 || i % n.kinds !== n.k) continue;
             const a = o.rot + (v.w < .5 ? 0 : Math.PI), z = lerp(.86, 1.1, v.v), y = lerp(.96, 1.04, v.w); if (o.heated && n.leaf.on) o.leaf.getColorAt(i, col); else col.setRGB(1, 1, 1).multiplyScalar(.9 + .2 * v.v);
-            if (n.leaf.on) put(n.leaf, v.p[0], 0, v.p[1], a, 1, 1, z, col); if (n.shoot.on) put(n.shoot, v.p[0], 0, v.p[1], a, 1, 1, z); if (n.fruit.on) put(n.fruit, v.p[0], 0, v.p[1], a, 1, 1, z); put(n.wood, v.p[0], 0, v.p[1], a, 1, 1, 1); if (v.t <= o.R.rows[v.row].b) put(n.steel, v.p[0], 0, v.p[1], o.rot, 1, 1, 1);
+            if (n.leaf.on) put(n.leaf, v.p[0], 0, v.p[1], a, 1, 1, z, col); if (n.shoot.on) put(n.shoot, v.p[0], 0, v.p[1], a, 1, 1, z); if (n.fruit.on) put(n.fruit, v.p[0], 0, v.p[1], a, 1, 1, z); put(n.wood, v.p[0], 0, v.p[1], a, 1, 1, 1); if (v.t <= o.R.rows[v.row].b) put(n.steel, v.p[0], 0, v.p[1], o.rot, 1, 1, 1, null, v.tilt);
           }
         }
       }
     }
     // Drilled cover crop, in lines about 7 inches apart like the ones in the photos
     for (const [tier, range] of [R.p1, R.p2].entries()) {
-      const reach = Math.sqrt(Math.max(0, (range.y + 4) ** 2 - e.y ** 2)), step = tier ? .95 : .48, gap = tier ? .9 : .6; if (!reach) continue;
+      const reach = Math.sqrt(Math.max(0, (range.y + 4) ** 2 - eh ** 2)), step = tier ? .95 : .48, gap = tier ? .9 : .6; if (!reach) continue;
       for (const [bi, o] of B.entries()) {
         const s = o.state; if (!s) continue; const c = s.cover, f = s.floor || 'cover', none = c.kind === 'none' || f === 'tilled' || f === 'bare'; if (none || !o.tuft.count) continue;
         const { d, n } = o.R, et = e.x * d[0] + e.z * d[1], es = e.x * n[0] + e.z * n[1], fr = clamp((c.frac ?? .7) * 1.05) * (o.heated ? .4 : 1), low = f === 'rolled' || f === 'mowed' || f === 'grazed', h = Math.max(0, c.heightIn ?? 4) / 12, hh = f === 'rolled' ? Math.min(h, .25) : low ? Math.min(Math.max(h, .16), .45) : h, kinds = KIND[c.kind] || KIND.mix, green = clamp(c.greenness ?? 1), bloom = low ? 0 : clamp(c.bloom ?? (green > .45 ? smooth(1, 2.2, h) : 0)), w = o.planted ? Math.max(2, o.R.spacing - 2.2) : o.R.spacing, lines = Math.max(1, Math.round(w / gap)), wide = clamp(.42 + hh * .5, .4, 1.5) * (tier ? 1.5 : 1);
@@ -285,18 +316,18 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], ground, i
         }
       }
       // Rough grass outside the blocks
-      const g = tier ? 2.1 : .95, rr = reach * reach, road = roads.map(r => ({ half: r.half + .4, segs: r.pts.slice(1).map((b, i) => [r.pts[i], b]).filter(([a, b]) => Math.min(Math.hypot(a.x - e.x, a.z - e.z), Math.hypot(b.x - e.x, b.z - e.z)) < reach + r.half + a.distanceTo(b)) })).filter(r => r.segs.length), polys = [...B.map(o => o.P), ...solid].filter(p => p.some(([x, z]) => Math.hypot(x - e.x, z - e.z) < reach + 5) || p.length > 2);
+      const g = tier ? 2.1 : .95, rr = reach * reach, road = roads.map(r => ({ half: r.half + .4, segs: r.pts.slice(1).map((b, i) => [r.pts[i], b]).filter(([a, b]) => Math.min(Math.hypot(a.x - e.x, a.z - e.z), Math.hypot(b.x - e.x, b.z - e.z)) < reach + r.half + a.distanceTo(b)) })).filter(r => r.segs.length), polys = [...B.map(o => o.P), ...solid, ...paved.map(q => q.P)].filter(p => p.some(([x, z]) => Math.hypot(x - e.x, z - e.z) < reach + 5) || p.length > 2);
       for (let i = Math.ceil((e.x - reach) / g); i * g < e.x + reach; i++) for (let j = Math.ceil((e.z - reach) / g); j * g < e.z + reach; j++) {
         const h1 = hash(i, j, 5 + tier), h2 = hash(i, j, 9), x = (i + h1 - .5) * g, z = (j + h2 - .5) * g; if ((x - e.x) ** 2 + (z - e.z) ** 2 > rr || !seen(x, 0, z, 3)) continue; if (polys.some(p => inside(x, z, p)) || (road.length && roadAt(x, z, road))) continue;
         const p = plantPool('grass', Math.floor(h2 * 991) % (tier ? 1 : 3), tier), k = lerp(.6, 1.4, hash(i, j, 21)); col.copy(ground.color).multiplyScalar(lerp(.75, 1.15, h1)); put(p.leaf, x, -.1, z, h1 * 40, (tier ? 1.1 : .62) * k, (tier ? .34 : .3) * k, (tier ? 1.1 : .62) * k, col);
       }
       if (tier) continue;
-      const rk = Math.sqrt(Math.max(0, (R.rock.y + 3) ** 2 - e.y ** 2)), gr = .56; if (rk) for (let i = Math.ceil((e.x - rk) / gr); i * gr < e.x + rk; i++) for (let j = Math.ceil((e.z - rk) / gr); j * gr < e.z + rk; j++) {
-        const h1 = hash(i, j, 31), h2 = hash(i, j, 37), x = (i + h1) * gr, z = (j + h2) * gr; if ((x - e.x) ** 2 + (z - e.z) ** 2 > rk * rk || !seen(x, 0, z, 2)) continue; const o = B.find(o => inside(x, z, o.P)), onRoad = !o && road.length && roadAt(x, z, road); if (!o && !onRoad) continue; if (o && hash(i, j, 41) > .45) continue;
-        const k = hash(i, j, 43), q = onRoad ? lerp(.03, .075, k * k) : lerp(.03, .13, k ** 4); if (onRoad) col.setHSL(.6, .04, lerp(.36, .72, h1)); else col.copy(o.soil.material.color).multiplyScalar(lerp(.75, 1.15, h2)); put(rocks[(i + j) & 1], x, onRoad ? .05 : o.planted ? .07 : .08, z, h2 * 6, q, q, q, col);
+      const rk = Math.sqrt(Math.max(0, (R.rock.y + 3) ** 2 - eh ** 2)), gr = .56; if (rk) for (let i = Math.ceil((e.x - rk) / gr); i * gr < e.x + rk; i++) for (let j = Math.ceil((e.z - rk) / gr); j * gr < e.z + rk; j++) {
+        const h1 = hash(i, j, 31), h2 = hash(i, j, 37), x = (i + h1) * gr, z = (j + h2) * gr; if ((x - e.x) ** 2 + (z - e.z) ** 2 > rk * rk || !seen(x, 0, z, 2)) continue; const o = B.find(o => inside(x, z, o.P)), onRoad = roadAt(x, z, road) || (!o && paved.some(q => !q.soil && inside(x, z, q.P))); if (!o && !onRoad) continue; if (o && hash(i, j, 41) > .45) continue;
+        const k = hash(i, j, 43), q = onRoad ? lerp(.03, .075, k * k) : lerp(.03, .13, k ** 4); if (onRoad) col.setHSL(.6, .04, lerp(.36, .72, h1)); else col.copy(o.soil.material.color).multiplyScalar(lerp(.75, 1.15, h2)); put(rocks[(i + j) & 1], x, onRoad ? .16 : o.planted ? .07 : .08, z, h2 * 6, q, q, q, col);
       }
     }
-    for (const t of nearTrees) { t.m.on = true; t.list.forEach((s, i) => { if (Math.hypot(s.x - e.x, s.z - e.z, e.y) > R.t1.y + 12) return; t.far.getColorAt(i, col); put(t.m, s.x, -.2, s.z, s.a, s.s, s.s * lerp(.88, 1.12, s.v), s.s, col); }); t.m.material.color.copy(t.far.material.color); t.m.material.userData.u.uDrop.value = t.far.material.userData.u.uDrop.value; }
+    for (const t of nearTrees) { t.m.on = true; t.list.forEach((s, i) => { if (Math.hypot(s.x - e.x, s.z - e.z, e.y - s.y) > R.t1.y + 12) return; t.far.getColorAt(i, col); put(t.m, s.x, -.2, s.z, s.a, s.s, s.t, s.s, col); }); t.m.material.color.copy(t.far.material.color); t.m.material.userData.u.uDrop.value = t.far.material.userData.u.uDrop.value; }
     for (const m of all()) { m.visible = m.count > 0; if (!m.count) continue; m.instanceMatrix.clearUpdateRanges?.(); m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     lastEye.copy(e); lastDir.copy(dir); force = false; shown = all().some(m => m.visible);
   }
@@ -304,7 +335,7 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], ground, i
   // Before each frame: move the hand-over distance with the camera, refresh the set when it has moved enough. Says whether it refilled.
   function tick(now, slow) {
     eye.value.copy(camera.position); const q = base * (slow ? .72 : 1); if (q !== level) { ranges(q); force = true; }
-    if (camera.position.y > R.t1.y + 14) { if (shown) { fill(); return true; } return false; }
+    if (camera.position.y - high(camera.position.x, camera.position.z) > R.t1.y + 14) { if (shown) { fill(); return true; } return false; }
     camera.getWorldDirection(dir); if (!force && camera.position.distanceTo(lastEye) < 2.6 && dir.dot(lastDir) > .985) return false; if (!force && now - lastFill < 90) return 'later';
     lastFill = now; fill(); return true;
   }
