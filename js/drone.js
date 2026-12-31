@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026123101';
+import { CONFIG } from './config.js?v=2026123102';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -32,11 +32,13 @@ export async function readPhoto(file) {
   try { Object.assign(out, exif(buf)); } catch {}
   const text = new TextDecoder('latin1').decode(buf.buffer);
   const x = k => { const m = text.match(new RegExp('drone-dji:' + k + '="([^"]+)"')) || text.match(new RegExp('<drone-dji:' + k + '>([^<]+)<')); return m ? parseFloat(m[1]) : NaN; };
-  // The camera's own direction (gimbal yaw) is what the picture faces; on drones with a turning gimbal it differs from the aircraft's.
-  const rel = x('RelativeAltitude'), pitch = x('GimbalPitchDegree'), gy = x('GimbalYawDegree'), yaw = Number.isFinite(gy) ? gy : x('FlightYawDegree');
+  // The camera's own direction (gimbal yaw) is what a tilted picture faces. Pointing straight down that number is unreliable
+  // (it was 60 degrees off on a Mini 5 Pro, checked against the rows and the flight path), so there the aircraft's own heading is used.
+  const rel = x('RelativeAltitude'), pitch = x('GimbalPitchDegree'), gy = x('GimbalYawDegree'), fy = x('FlightYawDegree'), down = pitch <= -80, yaw = down && Number.isFinite(fy) ? fy : Number.isFinite(gy) ? gy : fy;
   if (Number.isFinite(rel)) out.height_m = rel;
   if (Number.isFinite(pitch)) out.pitch = pitch;
   if (Number.isFinite(yaw)) out.heading = yaw;
+  if (down && Number.isFinite(fy)) out.by = 'aircraft';
   if (!okSpot(out.lat, out.lon)) { const la = x('GpsLatitude'), lo = x('GpsLongitude') ?? x('GpsLongtitude'); if (okSpot(la, lo)) Object.assign(out, { lat: la, lon: lo }); }
   out.isDji = /drone-dji|DJI/.test(text.slice(0, 200000));
   return out;
@@ -307,5 +309,5 @@ export async function photoMetaFromUrl(url) {
   if (!r || !r.ok) r = await fetch(url);
   const blob = await r.blob();
   const m = await readPhoto(new File([blob.slice(0, 524288)], 'photo.jpg', { type: 'image/jpeg' }));
-  return { height_m: m.height_m ?? null, pitch: m.pitch ?? null, heading: m.heading ?? null };
+  return { height_m: m.height_m ?? null, pitch: m.pitch ?? null, heading: m.heading ?? null, ...(m.by ? { by: m.by } : {}) };
 }
