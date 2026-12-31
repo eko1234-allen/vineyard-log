@@ -7,9 +7,9 @@
 //
 // Units are feet: x east, z south, y up. It draws only when something changes, except while sheep are grazing.
 import * as THREE from 'three';
-import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2026123101';
-import { makeTerrain } from './terrain.js?v=2026123101';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026123101';
+import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2026123102';
+import { makeTerrain } from './terrain.js?v=2026123102';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026123102';
 
 const FT = 364567;   // feet in one degree of latitude
 const POST = 20, ROW_INSET = 6;
@@ -40,12 +40,29 @@ function rowsIn(P, headingDeg, spacing, count) {
   }
   return { rows, d, n, spacing, at: (r, t) => [r.s * n[0] + t * d[0], r.s * n[1] + t * d[1]] };
 }
+// Rows measured from a drone photo: { rows: [{ a, b, first, pitch, n, up, tilted, hung, ground, cover }] }, ends as lat/lon, the rest in feet from end `a`
+function rowsFrom(layout, XZ) {
+  const E = layout.rows.map(q => [XZ(q.a), XZ(q.b)]), v = E.reduce((t, [a, b]) => [t[0] + b[0] - a[0], t[1] + b[1] - a[1]], [0, 0]), L = Math.hypot(...v) || 1, d = [v[0] / L, v[1] / L], n = [-d[1], d[0]], on = (p, u) => p[0] * u[0] + p[1] * u[1];
+  const rows = E.map(([a, b], k) => ({ s: (on(a, n) + on(b, n)) / 2, a: on(a, d), b: on(b, d), m: layout.rows[k] })).sort((p, q) => p.s - q.s).map((q, i) => ({ i, ...q }));
+  return { rows, d, n, spacing: rows.length > 1 ? (rows[rows.length - 1].s - rows[0].s) / (rows.length - 1) : 6, at: (r, t) => [r.s * n[0] + t * d[0], r.s * n[1] + t * d[1]], measured: true };
+}
 // A road as short pieces that overlap a little, each fading out over its last foot or so on both sides
 function strips(line, width, fade = 1.6) {
   const pts = new THREE.CatmullRomCurve3(line.map(([x, z]) => V(x, 0, z)), false, 'centripetal').getSpacedPoints(Math.max(2, Math.round(line.reduce((s, p, i) => i ? s + Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) : 0, 0) / 12))), side = pts.map((p, i) => { const q = pts[Math.min(i + 1, pts.length - 1)].clone().sub(pts[Math.max(i - 1, 0)]).normalize(); return [-q.z, q.x]; }), out = [], w = width / 2;
   for (let i = 1; i < pts.length; i++) { const p = pts[i - 1], q = pts[i], [a, b] = side[i - 1], [c, d] = side[i], dx = q.x - p.x, dz = q.z - p.z, L = Math.hypot(dx, dz) || 1, off = (x, z) => ((x - p.x) * -dz + (z - p.z) * dx) / L, at = s => [[p.x + a * s, p.z + b * s], [q.x + c * s, q.z + d * s]];
     for (const [s0, s1] of fade ? [[-w - fade, -w + fade], [-w + fade, w - fade], [w - fade, w + fade]] : [[-w, w]]) { const [k, l] = at(s0), [m, n] = at(s1); out.push({ P: [k, l, n, m], a: fade ? (x, z) => 1 - smooth(w - fade, w + fade, Math.abs(off(x, z))) : null }); } }
   return { pts, list: out };
+}
+// A low broad-leaved weed (mallow-like), one unit in radius: round leaves on short stalks, taller in the middle
+function weedGeometry() {
+  const r = rng(63), list = [], c = new THREE.Color();
+  for (let i = 0; i < 46; i++) { const a = r(TAU), d = Math.sqrt(r()) * .86, y = lerp(.62, .16, d) * r(.75, 1.2), g = new THREE.CircleGeometry(r(.13, .23), 7), p = g.attributes.position; for (let k = 1; k < p.count; k++) p.setZ(k, .05); g.rotateX(-Math.PI / 2 + r(-.5, .5)).rotateZ(r(-.5, .5)).translate(Math.cos(a) * d, y, Math.sin(a) * d); list.push(paint(g, '#' + c.setHSL(r(.25, .31), .55, r(.13, .23)).getHexString())); }
+  return merge(list);
+}
+// A mound of loose soil with a dark burrow mouth, one unit in radius
+function moundGeometry() {
+  const g = new THREE.SphereGeometry(1, 14, 7, 0, TAU, 0, Math.PI / 2), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + .14 * Math.sin(x * 9 + z * 5) + .08 * Math.sin(z * 17 + y * 6); p.setXYZ(i, x * k, y * .32 * k, z * k); } g.computeVertexNormals();
+  return merge([paint(g, '#a58a68'), paint(new THREE.CircleGeometry(.3, 12).rotateX(-Math.PI / 2 + .5).translate(.2, .345, .42), '#1d1712')]);
 }
 // Crossed see-through cards, standing on y = 0, one unit tall and wide. Normals point up so they light evenly.
 function cards(list) {
@@ -175,7 +192,7 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
     let best = null; P.forEach((a, i) => { const b = P[(i + 1) % P.length], ang = Math.atan2(b[1] - a[1], b[0] - a[0]), c = Math.cos(ang), s = Math.sin(ang), U = P.map(([x, z]) => x * c + z * s), W = P.map(([x, z]) => -x * s + z * c), u0 = Math.min(...U), u1 = Math.max(...U), w0 = Math.min(...W), w1 = Math.max(...W), A = (u1 - u0) * (w1 - w0); if (!best || A < best.A) best = { A, ang, L: u1 - u0, D: w1 - w0, u: (u0 + u1) / 2, w: (w0 + w1) / 2 }; });
     let { ang, L, D, u, w } = best; const cx = u * Math.cos(ang) - w * Math.sin(ang), cz = u * Math.sin(ang) + w * Math.cos(ang); if (D > L) { [L, D] = [D, L]; ang += Math.PI / 2; }
     const barn = /barn|shed|shop/i.test(f.name || ''), H = f.height_ft || 18, eave = H * (barn ? .62 : .6), g = new THREE.Group();
-    const wallM = new THREE.MeshStandardMaterial({ color: barn ? '#6f6a62' : '#d9d0c0', roughness: .95 }), roofM = new THREE.MeshStandardMaterial({ color: barn ? '#59606b' : '#5a5650', roughness: .55, metalness: barn ? .25 : 0, map: texture(canvas(64, 64, (q, a, b) => { q.fillStyle = '#eee'; q.fillRect(0, 0, a, b); q.fillStyle = '#c8c8c8'; q.fillRect(0, 0, 5, b); }), { repeat: true }) }); roofM.map.repeat.set(L / 3, 1);
+    const wallM = new THREE.MeshStandardMaterial({ color: f.color || (barn ? '#6f6a62' : '#d9d0c0'), roughness: .95 }), roofM = new THREE.MeshStandardMaterial({ color: f.roof || (barn ? '#59606b' : '#5a5650'), roughness: .55, metalness: barn ? .25 : 0, map: texture(canvas(64, 64, (q, a, b) => { q.fillStyle = '#eee'; q.fillRect(0, 0, a, b); q.fillStyle = '#c8c8c8'; q.fillRect(0, 0, 5, b); }), { repeat: true }) }); roofM.map.repeat.set(L / 3, 1);
     const shape = new THREE.Shape([[-D / 2, -3], [D / 2, -3], [D / 2, eave], [0, H], [-D / 2, eave]].map(p => new THREE.Vector2(...p))), walls = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false }).translate(0, 0, -L / 2).rotateY(Math.PI / 2), wallM);
     const slope = Math.hypot(D / 2 + 2, (H - eave) * (D / 2 + 2) / (D / 2)); for (const s of [-1, 1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(L + 3, .4, slope), roofM), t = Math.atan2(H - eave, D / 2); r.rotation.x = s * t; r.position.set(0, H + .3 - Math.sin(t) * slope / 2, s * Math.cos(t) * slope / 2); r.castShadow = r.receiveShadow = true; g.add(r); }
     // Siding boards, roof seams, framed windows and doors, all with real depth
@@ -209,26 +226,28 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
   }
   function makeBlock(b, bi) {
     const P = b.polygon.map(XZ), r = rng(100 + bi * 17), planted = (b.status || 'active') === 'active', g = new THREE.Group(), [cx, cz] = centroid(P); scene.add(g);
-    const R = rowsIn(P, b.row_heading_deg || 0, planted ? Number(b.row_spacing_ft) || 7 : 7, planted ? b.rows_counted : 0); if (planted) trim(R); const vs = Number(b.vine_spacing_ft) || 5;
-    const o = { b, P, R, g, planted, cx, cz, red: b.color_type ? b.color_type === 'red' : grape(b.variety), vines: [], state: null };
+    const plan = planted && b.layout?.rows?.length ? b.layout : null, R = plan ? rowsFrom(plan, XZ) : rowsIn(P, b.row_heading_deg || 0, planted ? Number(b.row_spacing_ft) || 7 : 7, planted ? b.rows_counted : 0); if (planted && !plan) trim(R); const vs = Number(b.vine_spacing_ft) || 5;
+    const o = { b, P, R, g, planted, cx, cz, red: b.color_type ? b.color_type === 'red' : grape(b.variety), vines: [], state: null, plan };
+    // How thick the cover crop stands along a mid-row, 1 = the usual for this block (only where a photo measured it)
+    const thick = (m, t) => { const c = m?.cover; if (!c?.length) return 1; const u = clamp((t - m.a) / (m.b - m.a)) * c.length - .5, i = clamp(Math.floor(u), 0, c.length - 1), j = Math.min(i + 1, c.length - 1); return clamp(lerp(c[i], c[j], clamp(u - i)) / (plan.cover_usual || .32), .12, 1.6); }; o.thick = thick;
     const soil = new THREE.Mesh(T.drape(P, .06 + bi * .004), new THREE.MeshStandardMaterial({ map: soilTex, color: '#8a7355', roughness: 1 })); gritty(soil.material, gritS, 5, { bump: 5 }); soil.receiveShadow = true; g.add(soil); o.soil = soil;
     // Mid-row strips of cover crop (the whole floor on open ground)
     const w = planted ? Math.max(2, R.spacing - 2) : 0; let sodG;
     if (planted) {
-      const list = [], push = (r1, off) => { const fadeA = (x, z) => 1 - smooth(w / 2 - .6, w / 2 + .5, Math.abs(x * R.n[0] + z * R.n[1] - off)); for (const [s0, s1] of [[-w / 2 - .5, -w / 2 + .6], [-w / 2 + .6, w / 2 - .6], [w / 2 - .6, w / 2 + .5]]) list.push({ P: [[r1.a - 3, off + s0], [r1.b + 3, off + s0], [r1.b + 3, off + s1], [r1.a - 3, off + s1]].map(([t, s]) => [t * R.d[0] + s * R.n[0], t * R.d[1] + s * R.n[1]]), a: fadeA }); };
-      o.mids = []; R.rows.forEach((q, i) => { const nx = R.rows[i + 1]; if (nx && nx.i === q.i + 1) { const a = Math.max(q.a, nx.a), e = Math.min(q.b, nx.b); if (e - a > 10) { const m = { a, b: e, s: q.s + R.spacing / 2 }; o.mids.push(m); push(m, m.s); } } });
+      const list = [], push = (r1, off) => { const fadeA = (x, z) => (1 - smooth(w / 2 - .6, w / 2 + .5, Math.abs(x * R.n[0] + z * R.n[1] - off))) * (r1.cover ? clamp(.15 + .85 * thick(r1, x * R.d[0] + z * R.d[1])) : 1); for (const [s0, s1] of [[-w / 2 - .5, -w / 2 + .6], [-w / 2 + .6, w / 2 - .6], [w / 2 - .6, w / 2 + .5]]) list.push({ P: [[r1.a - 3, off + s0], [r1.b + 3, off + s0], [r1.b + 3, off + s1], [r1.a - 3, off + s1]].map(([t, s]) => [t * R.d[0] + s * R.n[0], t * R.d[1] + s * R.n[1]]), a: fadeA }); };
+      o.mids = []; R.rows.forEach((q, i) => { const nx = R.rows[i + 1]; if (nx && nx.i === q.i + 1) { const a = Math.max(q.a, nx.a), e = Math.min(q.b, nx.b); if (e - a > 10) { const m = { a, b: e, s: (q.s + nx.s) / 2, cover: q.m?.cover }; o.mids.push(m); push(m, m.s); } } });
       sodG = T.drapeAll(list, .12 + bi * .004, { scale: 1 / 14 });
     } else { sodG = T.drape(P, .12 + bi * .004, { scale: 1 / 14 }); o.mids = R.rows.map(q => ({ a: q.a, b: q.b, s: q.s })); }
     const sod = new THREE.Mesh(sodG, new THREE.MeshStandardMaterial({ map: sodTex, vertexColors: planted, color: '#7b8f45', roughness: 1, transparent: true })); gritty(sod.material, gritG, 2.6, { bump: 3 }); sod.receiveShadow = true; g.add(sod); o.sod = sod;
     // Standing cover crop: crossed cards in a shuffled order, so drawing fewer of them thins the stand evenly
     const tufts = [], area = areaOf(P), want = planted ? Math.min(24000, area / 2.1) : Math.min(30000, area / 3.4), lenAll = o.mids.reduce((s, m) => s + m.b - m.a, 0) || 1, per = want / lenAll;
-    for (const m of o.mids) for (let i = 0, n = Math.round((m.b - m.a) * per); i < n; i++) { const t = r(m.a, m.b), s = m.s + r(-.5, .5) * (planted ? w - .6 : R.spacing); const x = t * R.d[0] + s * R.n[0], z = t * R.d[1] + s * R.n[1]; if (planted || inside(x, z, P) && !onHard(x, z, .5)) tufts.push([x, z]); }
+    for (const m of o.mids) for (let i = 0, n = Math.round((m.b - m.a) * per); i < n; i++) { const t = r(m.a, m.b), s = m.s + r(-.5, .5) * (planted ? w - .6 : R.spacing); if (m.cover && r() * 1.3 > thick(m, t)) continue; const x = t * R.d[0] + s * R.n[0], z = t * R.d[1] + s * R.n[1]; if (planted || inside(x, z, P) && !onHard(x, z, .5)) tufts.push([x, z]); }
     for (let i = tufts.length - 1; i > 0; i--) { const j = Math.floor(r(i + 1)); [tufts[i], tufts[j]] = [tufts[j], tufts[i]]; }
     const tm = growable(new THREE.MeshStandardMaterial({ map: coverTex('mix', 0), alphaTest: .42, side: THREE.DoubleSide, roughness: 1 }), 0, eye, tuftR); tm.userData.depth.map = tm.map;
     const tuft = inst(cards([{}, { ang: Math.PI / 2 }]), tm, tufts.length, false); tuft.receiveShadow = true;
     tufts.forEach(([x, z], i) => { const s = r(.7, 1.25); tuft.setMatrixAt(i, M4.compose(V(x, ht(x, z) + .05, z), Q.setFromAxisAngle(UP, r(TAU)), V(s, s * r(.8, 1.2), s))); tuft.setColorAt(i, col.setHSL(r(.18, .27), .25, r(.72, .95))); }); g.add(tuft); o.tuft = tuft; o.tufts = tufts;
     if (planted) {
-      R.rows.forEach((q, i) => { const n = Math.max(1, Math.floor((q.b - q.a) / vs)), pad = (q.b - q.a - n * vs) / 2; for (let k = 0; k <= n; k++) { const t = q.a + pad + k * vs; const p = R.at(q, t), a = ht(...R.at(q, t - vs / 2)), c = ht(...R.at(q, t + vs / 2)); o.vines.push({ p, row: i, t, v: r(), w: r(), y: ht(...p), tilt: Math.atan2(c - a, vs) }); } });
+      R.rows.forEach((q, i) => { if (q.m) { for (let k = 0; k < q.m.n; k++) { const t = q.a + q.m.first + k * q.m.pitch, p = R.at(q, t), a = ht(...R.at(q, t - vs / 2)), c = ht(...R.at(q, t + vs / 2)); o.vines.push({ p, row: i, k, t, v: r(), w: r(), y: ht(...p), tilt: Math.atan2(c - a, vs) }); } return; } const n = Math.max(1, Math.floor((q.b - q.a) / vs)), pad = (q.b - q.a - n * vs) / 2; for (let k = 0; k <= n; k++) { const t = q.a + pad + k * vs; const p = R.at(q, t), a = ht(...R.at(q, t - vs / 2)), c = ht(...R.at(q, t + vs / 2)); o.vines.push({ p, row: i, t, v: r(), w: r(), y: ht(...p), tilt: Math.atan2(c - a, vs) }); } });
       const n = o.vines.length, ang = Math.atan2(-R.d[1], R.d[0]), rot = new THREE.Quaternion().setFromAxisAngle(UP, ang); o.rot = ang;
       const barkM = growable(new THREE.MeshStandardMaterial({ color: '#5e4a39', roughness: 1 }), 0, eye, card), trunkG = merge([paint(new THREE.CylinderGeometry(.09, .13, 2.9, 5, 1, true).translate(0, 1.45, 0), '#fff')]), trunk = inst(trunkG, barkM, n);
       const armM = growable(new THREE.MeshStandardMaterial({ color: '#5e4a39', roughness: 1 }), 2.95, eye, card), arms = inst(new THREE.CylinderGeometry(.06, .06, vs * .94, 4, 1, true).rotateZ(Math.PI / 2).translate(0, 2.95, 0), armM, n);
@@ -237,15 +256,18 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
       const leafM = growable(new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: .4, side: THREE.DoubleSide, roughness: .85 }), 2.95, eye, card), leaf = inst(wall, leafM, n); leaf.receiveShadow = true;
       const caneM = growable(new THREE.MeshStandardMaterial({ map: caneTex, alphaTest: .35, side: THREE.DoubleSide, roughness: 1 }), 2.95, eye, card), cane = inst(cards([{ w: vs * .9, h: 3.2, y: 2.9 }]), caneM, n, false);
       const fruitM = growable(new THREE.MeshStandardMaterial({ map: clusterTex, alphaTest: .4, side: THREE.DoubleSide, roughness: .5 }), 3, eye, card), fruit = inst(cards([[-.36, .5], [-.12, -.52], [.14, .52], [.38, -.5]].map(([x, z]) => ({ x: x * vs, z, w: .42, h: .78, y: 2.45, n: [0, .5, Math.sign(z) * .85] }))), fruitM, n, false);
+      const cartons = []; if (plan) { const flat = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.PI / 2), tall = (plan.carton_in || 24) / 12 / 1.7;   // each carton where the photo shows it: on its vine, hung on the wires, or on the ground
+        R.rows.forEach((q, i) => { const at = (t, y, Qn, off = 0) => { const x = t * R.d[0] + (q.s + off) * R.n[0], z = t * R.d[1] + (q.s + off) * R.n[1]; cartons.push(new THREE.Matrix4().compose(V(x, ht(x, z) + y, z), Qn, V(1, tall, 1))); };
+          for (const k of q.m.up || []) { const t = q.a + q.m.first + k * q.m.pitch, off = (q.m.tilted || []).includes(k); at(t, off ? .5 : .04, new THREE.Quaternion().setFromEuler(new THREE.Euler(off ? .32 : r(-.05, .05), ang + r(-.12, .12) + Math.PI / 4, off ? .2 : r(-.05, .05)))); }
+          for (const t of q.m.hung || []) at(q.a + t + .85 * tall, 2.72, rot.clone().multiply(flat), .14); for (const t of q.m.ground || []) at(q.a + t + .85 * tall, .24, rot.clone().multiply(flat), .5); }); }
       const tubed = o.vines.map((v, i) => i).sort((a, c) => o.vines[a].v - o.vines[c].v); o.tubeN = n;
-      const tube = inst(merge([0, 1].map(k => paint(new THREE.CylinderGeometry(.18 - k * .012, .18 - k * .012, 1.7, 4, 1, true).translate(0, .85, 0), k ? '#a98a66' : '#fff'))), tubeM, n);
-      tubed.forEach((vi, i) => { const v = o.vines[vi], down = hash(vi, bi, 3) < .13, lean = down ? 1.5 : r() < .16 ? r(.1, .3) : r(.05); tube.setMatrixAt(i, M4.compose(V(v.p[0], v.y + (down ? .2 : .04), v.p[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean * Math.cos(v.w * 9), r(TAU), lean * Math.sin(v.w * 9))), V(1, r(.92, 1.08), 1))); });
+      const tube = inst(merge([0, 1].map(k => paint(new THREE.CylinderGeometry(.18 - k * .012, .18 - k * .012, 1.7, 4, 1, true).translate(0, .85, 0), k ? '#a98a66' : '#fff'))), tubeM, plan ? cartons.length : n); if (plan) cartons.forEach((m, i) => tube.setMatrixAt(i, m)); else tubed.forEach((vi, i) => { const v = o.vines[vi], down = hash(vi, bi, 3) < .13, lean = down ? 1.5 : r() < .16 ? r(.1, .3) : r(.05); tube.setMatrixAt(i, M4.compose(V(v.p[0], v.y + (down ? .2 : .04), v.p[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean * Math.cos(v.w * 9), r(TAU), lean * Math.sin(v.w * 9))), V(1, r(.92, 1.08), 1))); });
       o.vines.forEach((v, i) => { const s = lerp(.86, 1.1, v.v); M4.compose(V(v.p[0], v.y, v.p[1]), rot, V(1, 1, 1)); trunk.setMatrixAt(i, M4); arms.setMatrixAt(i, M4); M4.compose(V(v.p[0], v.y, v.p[1]), v.w < .5 ? rot : new THREE.Quaternion().setFromAxisAngle(UP, ang + Math.PI), V(1, lerp(.95, 1.05, v.w), s)); leaf.setMatrixAt(i, M4); cane.setMatrixAt(i, M4); fruit.setMatrixAt(i, M4); leaf.setColorAt(i, col.set('#fff')); });
       Object.assign(o, { trunk, arms, leaf, cane, fruit, tube }); g.add(trunk, arms, leaf, cane, fruit, tube);
       // Posts and wires
       const posts = [], line = [], drip = [];
-      R.rows.forEach(q => { const k = Math.max(1, Math.round((q.b - q.a) / POST)); for (let i = 0; i <= k; i++) { const end = i === 0 ? -1 : i === k ? 1 : 0; posts.push([R.at(q, lerp(q.a - 2, q.b + 2, i / k)), end]); }
-        for (let i = 0; i < k; i++) { const [x1, z1] = R.at(q, lerp(q.a - 2, q.b + 2, i / k)), [x2, z2] = R.at(q, lerp(q.a - 2, q.b + 2, (i + 1) / k)), h1 = ht(x1, z1), h2 = ht(x2, z2); for (const y of [2.95, 4, 5, 6]) line.push(x1, h1 + y, z1, x2, h2 + y, z2); drip.push(x1, h1 + 1.45, z1, x2, h2 + 1.45, z2); } });
+      const past = R.measured ? 0 : 2; R.rows.forEach(q => { const k = Math.max(1, Math.round((q.b - q.a) / (plan?.post_ft || POST))); for (let i = 0; i <= k; i++) { const end = i === 0 ? -1 : i === k ? 1 : 0; posts.push([R.at(q, lerp(q.a - past, q.b + past, i / k)), end]); }
+        for (let i = 0; i < k; i++) { const [x1, z1] = R.at(q, lerp(q.a - past, q.b + past, i / k)), [x2, z2] = R.at(q, lerp(q.a - past, q.b + past, (i + 1) / k)), h1 = ht(x1, z1), h2 = ht(x2, z2); for (const y of [2.95, 4, 5, 6]) line.push(x1, h1 + y, z1, x2, h2 + y, z2); drip.push(x1, h1 + 1.45, z1, x2, h2 + 1.45, z2); } });
       const post = inst(postGeometry(), metal, posts.length); posts.forEach(([[x, z], e], i) => post.setMatrixAt(i, M4.compose(V(x, ht(x, z), z), rot.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), -e * .16)), V(e ? 1.5 : 1, 1, e ? 1.5 : 1)))); g.add(post);
       const seg = (a, m) => { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); g.add(new THREE.LineSegments(q, m)); }; seg(line, wireM); seg(drip, dripM);
     } else if (b.cover?.irrigated) {
@@ -255,6 +277,12 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
       const brass = new THREE.MeshStandardMaterial({ color: '#b08a3c', metalness: .6, roughness: .4 }), riser = inst(new THREE.CylinderGeometry(.12, .12, 4.4, 6).translate(0, 2.2, 0), new THREE.MeshStandardMaterial({ color: '#d8d8d2' }), 9), head = inst(merge([paint(new THREE.BoxGeometry(.9, .25, .25).translate(.2, 4.5, 0), '#fff'), paint(new THREE.SphereGeometry(.25, 8, 6).translate(0, 4.4, 0), '#fff')]), brass, 9);
       heads.forEach(([x, z], i) => { M4.compose(V(x, ht(x, z), z), Q.setFromAxisAngle(UP, i * 1.3), V(1, 1, 1)); riser.setMatrixAt(i, M4); head.setMatrixAt(i, M4); }); g.add(riser, head);
       const pipeM = new THREE.MeshStandardMaterial({ color: '#1e1e1e', roughness: .7 }), run = pts => g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.slice(1).flatMap((b, i) => Array.from({ length: 13 }, (_, k) => [lerp(pts[i][0], b[0], k / 12), lerp(pts[i][1], b[1], k / 12)])).map(([x, z]) => V(x, ht(x, z) + .18, z)), false, 'catmullrom', .05), 72, .13, 5), pipeM)); run([heads[1], heads[4], heads[7]]); for (const i of [0, 3, 6]) run([heads[i], heads[i + 1], heads[i + 2]]);
+    }
+    // Weeds and burrow mounds seen in the photos. They fade from the view once the photos are out of date.
+    if (plan && (plan.weeds?.length || plan.holes?.length)) {
+      const seen = o.seen = new THREE.Group(), W = plan.weeds || [], H = plan.holes || []; g.add(seen);
+      if (W.length) { const m = inst(weedGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, side: THREE.DoubleSide }), W.length); W.forEach(([la, lo, ft], i) => { const [x, z] = XZ([la, lo]); m.setMatrixAt(i, M4.compose(V(x, ht(x, z) + .06, z), Q.setFromAxisAngle(UP, i * 2.4), V(ft, ft * .8, ft))); }); seen.add(m); }
+      if (H.length) { const m = inst(moundGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), H.length); H.forEach(([la, lo, ft], i) => { const [x, z] = XZ([la, lo]); m.setMatrixAt(i, M4.compose(V(x, ht(x, z) + .08, z), Q.setFromAxisAngle(UP, i * 1.9), V(ft, ft, ft))); }); seen.add(m); }
     }
     // Block edge, lit when picked
     const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(P.map(([x, z]) => V(x, ht(x, z) + .6, z))), new THREE.LineBasicMaterial({ color: '#ffd45e', transparent: true, opacity: 0, depthTest: false })); g.add(ring); o.ring = ring;
@@ -326,6 +354,7 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
     setFlock(grazing, count); near.sync(); st.shadows(); st.ask();
   }
   function floor(o, s) {
+    if (o.seen) { const days = (new Date(cur.date) - new Date(o.plan.date)) / 864e5; o.seen.visible = !(Math.abs(days) > 75); }
     const c = s.cover, f = s.floor || 'cover', wet = clamp(s.soil.water ?? .6), none = c.kind === 'none' || f === 'tilled' || f === 'bare', fr = none ? 0 : clamp(c.frac ?? .7), green = clamp(c.greenness ?? 1), h = Math.max(0, c.heightIn ?? 4) / 12;
     o.soil.material.color.copy(mix('#b39b7a', '#7f6b55', wet));
     const sod = mix('#c7ad6f', o.planted ? '#9ab552' : '#93b04c', green); if (f === 'rolled') sod.lerp(new THREE.Color('#b8a468'), .55); if (f === 'residue' || f === 'mowed') sod.lerp(new THREE.Color('#c0ad72'), .28); if (f === 'grazed') sod.lerp(new THREE.Color('#8f8a55'), .35);
@@ -347,6 +376,7 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
     const canes = !leafy && (s.pruned === false || (s.pruned == null && (dev >= 4.9 || (dev < .95 && dayOfYear(cur.date) > 300)))); o.cane.visible = canes || (leafy && can < .5 && up < .5 && L > 1); o.cane.material.userData.grow.value.set(Math.max(.25, wx), canes ? lerp(.35, .95, clamp(L / 4)) : up * .8, 1); o.cane.count = Math.round(o.vines.length * clamp((L - 1) * .4, .08, 1));
     const fr = clamp(s.berry ?? 0); o.fruit.visible = leafy && fr > .15 && (s.clusters ?? 0) > .5; if (o.fruit.visible) { const k = lerp(.45, 1.15, fr); o.fruit.material.userData.grow.value.set(Math.max(.5, wx), k, 1); o.fruit.material.color.copy(o.red ? ramp([[0, '#9cc45c'], [.4, '#94506a'], [1, '#3a1f45']], s.color ?? 0) : ramp([[0, '#a9cd63'], [1, '#e3c456']], s.color ?? 0)); o.fruit.count = Math.round(o.vines.length * clamp((s.clusters ?? 8) / 14, .2, 1)); }
     // Drone photos show cartons on most young vines, coming off as vines reach the wire
+    if (o.plan) { o.tube.visible = L <= 3 && s.tubes !== 0; return; }
     const share = s.tubes != null ? clamp(+s.tubes) : L <= 1 ? 1 : L === 2 ? .72 : L === 3 ? .45 : 0; o.tube.count = Math.round(o.vines.length * share); o.tube.visible = share > 0;
   }
   // Risk colours: painted on the floor and on the leaves above it
