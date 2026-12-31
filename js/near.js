@@ -2,8 +2,8 @@
 // trunks, wires, cover crop plants, stones. Farther off, field3d.js draws lighter versions of the same things.
 // Every plant is built once at full size; a few numbers per block then set how much of it has grown (see `grow`).
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2026122701';
-import { drawLeafFace } from './vine3d.js?v=2026122701';
+import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2026123101';
+import { drawLeafFace } from './vine3d.js?v=2026123101';
 
 // Same answer every time for the same plant position, so plants stay put as the camera moves
 export const hash = (a, b = 0, c = 0) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177); h = Math.imul(h ^ h >>> 13, 1103515245); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
