@@ -6,7 +6,7 @@
 //
 // Units are feet, x east and z south, 0 is the average height of the blocks.
 import * as THREE from 'three';
-import { clamp, lerp, V } from './kit3d.js?v=2026122701';
+import { clamp, lerp, V } from './kit3d.js?v=2026123101';
 
 const FT_M = 3.28084;
 const decode = g => { const s = atob(g.data), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); return { n: g.n, k: g.scale, box: g.box, v: new Int16Array(b.buffer) }; };

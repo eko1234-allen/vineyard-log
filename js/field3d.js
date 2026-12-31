@@ -7,9 +7,9 @@
 //
 // Units are feet: x east, z south, y up. It draws only when something changes, except while sheep are grazing.
 import * as THREE from 'three';
-import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2026122701';
-import { makeTerrain } from './terrain.js?v=2026122701';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026122701';
+import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2026123101';
+import { makeTerrain } from './terrain.js?v=2026123101';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026123101';
 
 const FT = 364567;   // feet in one degree of latitude
 const POST = 20, ROW_INSET = 6;

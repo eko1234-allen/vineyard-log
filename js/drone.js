@@ -3,7 +3,7 @@
 // shrinks videos that are too big for the free Supabase plan, and gets them ready to save.
 // Nothing here talks to DJI: files come from the phone (DJI Fly > Album > download) or the SD card.
 
-import { CONFIG } from './config.js?v=2026122701';
+import { CONFIG } from './config.js?v=2026123101';
 // Largest file the storage plan takes (Supabase free plan: 50 MB). Raise maxUploadMB in config.js after upgrading.
 const LIMIT = (CONFIG.maxUploadMB || 50) * 1e6;
 export const MAX_UPLOAD = LIMIT * 0.9;
@@ -158,18 +158,31 @@ export function blockFor(blocks, item) {
 }
 
 // ---------- read a batch of picked files into items ready to review and save
-export async function readFootage(files) {
-  const list = [...files];
-  const srts = new Map();
-  for (const f of list.filter(f => kindOf(f) === 'srt')) srts.set(base(f.name), { file: f, ...parseSrt(await f.text()) });
-  const items = [];
+// One bad file (still in iCloud, SD card pulled out) never holds up the rest: it comes back with `error` set.
+const READ_WAIT = 60e3;
+const inTime = (p, ms) => { let t; return Promise.race([p, new Promise((_, bad) => { t = setTimeout(() => bad(new Error('timed out')), ms); })]).finally(() => clearTimeout(t)); };
+export async function readFootage(files, onProgress, wait = READ_WAIT) {
+  const list = [...files], srts = new Map(), items = [];
+  let n = 0;
+  const unread = (f, kind) => items.push({ file: f, kind, name: f.name, size: f.size, date: dayOf(new Date(f.lastModified)), error: true });
+  for (const f of list.filter(f => kindOf(f) === 'srt')) {
+    onProgress?.(++n, list.length);
+    try { srts.set(base(f.name), { file: f, ...parseSrt(await inTime(f.text(), wait)) }); } catch { unread(f, 'path'); }
+  }
   for (const f of list) {
     const kind = kindOf(f);
     if (kind === 'srt') continue;
+    onProgress?.(++n, list.length);
     const it = { file: f, kind, name: f.name, size: f.size };
-    if (kind === 'photo') Object.assign(it, await readPhoto(f));
+    let info;
+    try {
+      info = await inTime((async () => {
+        await f.slice(0, 16).arrayBuffer();   // fails here if the browser can't open the file at all
+        return kind === 'photo' ? readPhoto(f) : kind === 'video' ? readVideo(f) : {};
+      })(), wait);
+    } catch { unread(f, kind); continue; }
+    Object.assign(it, info);
     if (kind === 'video') {
-      Object.assign(it, await readVideo(f));
       const s = srts.get(base(f.name));
       if (s) { srts.delete(base(f.name)); it.srt = s.file.name; if (s.track.length) { it.track = s.track; [it.lat, it.lon] = s.track[0]; } it.date ||= s.date; if (s.height_m != null) it.height_m = s.height_m; it.seconds ??= s.seconds; }
     }
@@ -185,6 +198,7 @@ export async function readFootage(files) {
 // What will happen to each item when saved (shown before saving)
 // photoSize: 'full' keeps the photo as taken (best for zooming in); 'small' saves a 12 MP-sized copy so storage lasts longer.
 export function planFor(it, cloud, photoSize = 'full') {
+  if (it.error) return { ok: false, text: 'Could not open this file. If it is in iCloud, download it to this computer first. If it is on an SD card, check the card is plugged in. Then pick it again.' };
   if (it.kind === 'raw') return { ok: false, text: 'RAW (DNG) photos are too big to store. Save the JPEG copy instead (set DJI Fly to JPEG + RAW).' };
   if (it.kind === 'other') return { ok: false, text: 'Not a photo or video. Use “Add to log” for other files.' };
   if (it.kind === 'path') return { ok: true, text: 'Flight path only (no video picked with it).' };

@@ -1,12 +1,12 @@
-import { store } from './data.js?v=2026122701';
-import { loadWeather, WMO } from './weather.js?v=2026122701';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026122701';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026122701';
-import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026122701';
-import { loadSeason } from './season.js?v=2026122701';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026122701';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026122701';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026122701';
+import { store } from './data.js?v=2026123101';
+import { loadWeather, WMO } from './weather.js?v=2026123101';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026123101';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026123101';
+import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026123101';
+import { loadSeason } from './season.js?v=2026123101';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026123101';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026123101';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026123101';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -133,7 +133,7 @@ const lazy = (file, fn) => async (el, params) => {
   let mod; try { mod = await file(); } catch { el.innerHTML = '<div class="card">This page could not load. Check your connection, then open it again.</div>'; return null; }
   return el.isConnected ? mod[fn](ctx, el, params) : null;
 };
-const simulateMod = () => import('./simulate.js?v=2026122701'), cellarMod = () => import('./cellar.js?v=2026122701');
+const simulateMod = () => import('./simulate.js?v=2026123101'), cellarMod = () => import('./cellar.js?v=2026123101');
 const PAGES = { today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData,
   simulate: lazy(simulateMod, 'renderSimulate'), cellar: lazy(cellarMod, 'renderCellar'), photos: (el, params) => renderPhotos(ctx, el, params) };
 const HOSTED = new Set(['simulate', 'cellar', 'photos']);   // pages that get their own element and may return a clean-up function
@@ -938,7 +938,7 @@ function openDroneImport() {
     <p id="dmsg2" class="muted small"></p></div>
     <div class="df"><button class="btn primary" id="dsave" disabled>Save</button></div></form>`;
   dlg.showModal();
-  let busy = false;
+  let busy = false, pick = 0;
   $('#x', dlg).onclick = () => { if (!busy || confirm('Stop saving? Items already saved stay saved.')) { busy = false; dlg.close(); } };
   const blockOpts = id => `<option value="">Not in a block</option>${S.blocks.map(b => `<option value="${esc(b.id)}"${id === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}`;
   const show = () => {
@@ -964,14 +964,25 @@ function openDroneImport() {
   const photoSize = () => dlg.querySelector('input[name=dps]:checked')?.value || 'full';
   dlg.querySelectorAll('input[name=dps]').forEach(r => r.onchange = () => { items.forEach(it => { if (!it.saved) it.plan = planFor(it, cloud, photoSize()); }); show(); });
   $('#dfiles', dlg).onchange = async e => {
-    $('#dmsg2', dlg).textContent = 'Reading the files…';
-    const all = [...e.target.files], isFind = f => /\.(csv|json)$/i.test(f.name);
-    findings = [];
-    for (const f of all.filter(isFind)) { try { findings.push(...await readFindings(f)); } catch (err) { $('#dmsg2', dlg).textContent = `Could not read ${f.name}: ${err.message}`; } }
-    items = await readFootage(all.filter(f => !isFind(f)));
-    items.forEach(it => { it.plan = planFor(it, cloud, photoSize()); it.block_id = blockFor(S.blocks, it)?.id || null; });
-    if (!items.length && !findings.length) $('#dmsg2', dlg).textContent = 'No files picked.';
-    show();
+    const input = e.target, msg = $('#dmsg2', dlg), all = [...input.files], isFind = f => /\.(csv|json)$/i.test(f.name);
+    const mine = ++pick, stale = () => mine !== pick || !input.isConnected;   // picked again, or the window was closed
+    items = []; findings = []; show();
+    if (!all.length) { msg.textContent = 'No files picked.'; return; }
+    msg.textContent = 'Reading the files…';
+    const found = [], notes = [];
+    for (const f of all.filter(isFind)) { try { found.push(...await readFindings(f)); } catch (err) { notes.push(`Could not read ${f.name}: ${err.message}.`); } }
+    let read = [];
+    try {
+      read = await readFootage(all.filter(f => !isFind(f)), (i, n) => { if (!stale()) msg.textContent = `Reading file ${i} of ${n}…`; });
+      read.forEach(it => { it.plan = planFor(it, cloud, photoSize()); it.block_id = blockFor(S.blocks, it)?.id || null; });
+    } catch (err) { read = []; notes.push(`Could not read the files: ${err.message}. Pick them again.`); }
+    if (stale()) return;
+    items = read; findings = found; show();
+    const bad = items.filter(it => it.error).length, ready = items.filter(it => it.plan.ok).length + findings.filter(x => x.ok).length;
+    if (bad) notes.push(`${bad} file${bad === 1 ? '' : 's'} could not be opened; see the red note${bad === 1 ? '' : 's'} above.`);
+    if (ready) notes.push('Ready. Tap Save to add them to your vineyard.');
+    msg.textContent = notes.join(' ');
+    if (bad || !items.length && !findings.length) input.value = '';   // so picking the same file again is noticed
   };
   $('#df', dlg).onsubmit = async e => {
     e.preventDefault();
@@ -982,6 +993,7 @@ function openDroneImport() {
     let saved = 0, failed = 0, noTrack = false, noSpot = false;
     for (const it of todo) {
       if (!busy) break;
+      $('#dmsg2', dlg).textContent = `Saving ${todo.indexOf(it) + 1} of ${todo.length}. Keep this window open…`;
       const st = dlg.querySelector(`[data-i="${items.indexOf(it)}"] .dist`);
       const say = t => { if (st) st.textContent = t; };
       try {
