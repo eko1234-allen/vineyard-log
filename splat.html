@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>3D scan</title>
+<!-- Shows one phone scan (SPZ, PLY, SPLAT, KSPLAT, SOG). In its own page because the splat renderer needs a newer three.js than the vineyard view. -->
+<style>html,body{margin:0;height:100%;background:#dfe6d8;font:15px system-ui,sans-serif;color:#1d2419;overflow:hidden}canvas{display:block;touch-action:none}p{position:absolute;inset:auto 0 0;margin:0;padding:14px;text-align:center}button{position:absolute;top:10px;right:10px;min-height:44px;padding:0 14px;border:0;border-radius:10px;background:#fff;color:inherit;font:600 14px system-ui,sans-serif;cursor:pointer}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/","@sparkjsdev/spark":"https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.1.0/dist/spark.module.js"}}</script></head>
+<body><button hidden>Turn upside down</button><p role="status">Loading the scan…</p>
+<script type="module">
+const say = t => { document.querySelector('p').textContent = t; };
+addEventListener('message', async e => {
+  if (e.origin !== location.origin || !e.data?.scan) return;
+  try {
+    const THREE = await import('three'), { OrbitControls } = await import('three/addons/controls/OrbitControls.js'), { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
+    const r = new THREE.WebGLRenderer({ antialias: false }), scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, .01, 200), c = new OrbitControls(cam, r.domElement); scene.background = new THREE.Color('#dfe6d8'); r.setPixelRatio(Math.min(2, devicePixelRatio)); r.setSize(innerWidth, innerHeight); document.body.prepend(r.domElement); scene.add(new SparkRenderer({ renderer: r }));
+    const bytes = new Uint8Array(await (await fetch(e.data.scan)).arrayBuffer()), m = new SplatMesh({ fileBytes: bytes, fileName: e.data.name }); await m.initialized; m.quaternion.set(1, 0, 0, 0); scene.add(m); m.updateMatrixWorld(true);
+    const aim = () => { m.updateMatrixWorld(true); const b = m.getBoundingBox(true).applyMatrix4(m.matrixWorld), s = b.getSize(new THREE.Vector3()).length() || 2; b.getCenter(c.target); cam.position.copy(c.target).add(new THREE.Vector3(.25, .2, .9).multiplyScalar(s * 1.5)); }; aim();
+    const flip = document.querySelector('button'); flip.hidden = false; flip.onclick = () => { m.quaternion.x ? m.quaternion.set(0, 0, 0, 1) : m.quaternion.set(1, 0, 0, 0); aim(); };   // apps disagree on which way is up
+    c.enableDamping = true; say('Drag to turn it, pinch or scroll to zoom.');
+    addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }); r.setAnimationLoop(() => { c.update(); r.render(scene, cam); }); document.body.dataset.ready = m.numSplats ?? 1;
+  } catch (err) { console.error(err); say('This scan could not be opened here. Use the button below to download it.'); }
+});
+parent.postMessage({ ready: 'splat' }, location.origin);
+</script></body></html>

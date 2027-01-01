@@ -12,3 +12,18 @@
 .v3-pin[aria-pressed=true]{background:#ffd45e;border-color:#2a2005;z-index:2}
 .v3-pin.cut{border-color:#9b2335}
 @media(max-width:600px){.v3-lab{font-size:12px;padding:3px 9px}.v3-lab span{display:none}.v3-pin{width:26px;height:26px;font-size:12px}}
+
+/* Vine numbers in the 3D view, and the card and map of single vines (js/vines.js) */
+.v3-num{position:absolute;left:0;top:0;padding:1px 6px;border-radius:5px;background:rgb(250 247 236/.9);color:#1d2419;font-size:12px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;box-shadow:0 1px 3px rgb(0 0 0/.3)}
+.v3-num.row{background:#284a22;color:#fff;border-radius:999px;min-width:22px;text-align:center}.v3-num.off{opacity:.55;text-decoration:line-through}
+.v3-vine-pin{position:absolute;left:0;top:0;padding:3px 12px;border-radius:8px;background:#ffd45e;color:#2a2005;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;box-shadow:0 2px 8px rgb(0 0 0/.35)}
+.vfind{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}.vfind label{margin:0}.vfind input[type=number]{width:118px;min-height:40px;padding:6px 10px}.vfind .btn.small{min-width:44px}.vfind .vnum{display:flex;gap:8px;align-items:center;margin-left:auto;font-weight:600;cursor:pointer;min-height:44px}
+.vcard{margin-top:10px;padding:16px}.vtop{display:flex;gap:16px;align-items:flex-start}.vtop canvas{width:132px;height:132px;border-radius:10px;flex:none}.vtop canvas[hidden]{display:none}.vmain{flex:1}.vmain p{margin:5px 0}.vbtn{margin-top:12px}
+.vst{display:inline-flex;align-items:center;gap:6px;margin-left:8px;font-size:14px;font-weight:650}.vst::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--c);outline:1px solid var(--line)}
+.vread{margin:8px 0;display:grid;gap:3px}.vread div{display:flex;gap:10px}.vread dt{width:52px;color:var(--muted)}.vread dd{margin:0}.vhist h4{margin:16px 0 6px;font-size:15px}.vhist p{margin:0}
+.vmap{overflow:auto;max-height:70vh;padding:2px 2px 10px}.vrow{display:flex;gap:3px;margin-bottom:3px;width:max-content}.vrow>span,.vends{position:sticky;left:0;z-index:1;background:var(--bg);width:58px;flex:none;font-size:13px;font-weight:650;display:flex;align-items:center}.vends{width:auto;padding-left:61px;position:static;margin-bottom:4px}.vends span::first-letter{text-transform:uppercase}
+.vrow button{width:31px;height:34px;flex:none;padding:0;border:1px solid var(--line);border-radius:7px;background:var(--card);font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer}.vrow button.on{background:var(--c);border-color:transparent;color:#fff}.vrow button.on[style*=gold]{color:#1d2419}.vrow button[aria-current]{outline:3px solid #ffd45e;outline-offset:0;border-color:#2a2005}
+.sim-key .vno{background:var(--card);border:1px solid var(--line)}
+.vstat{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.vstat label{display:flex;align-items:center;gap:8px;margin:0;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.vstat input{width:18px;min-height:0;height:18px;margin:0;accent-color:var(--vine)}.vstat i{width:12px;height:12px;border-radius:50%}.vstat label:has(:checked){border-color:var(--vine);box-shadow:inset 0 0 0 1px var(--vine)}
+@media(max-width:600px){.vtop canvas{width:96px;height:96px}.vcard{padding:12px}.vfind .vnum{margin-left:0}}
+.vstep{display:flex;gap:8px}

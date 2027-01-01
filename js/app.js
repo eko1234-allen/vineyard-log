@@ -1,12 +1,13 @@
-import { store } from './data.js?v=2026123102';
-import { loadWeather, WMO } from './weather.js?v=2026123102';
-import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2026123102';
-import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2026123102';
-import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2026123102';
-import { loadSeason } from './season.js?v=2026123102';
-import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2026123102';
-import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2026123102';
-import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2026123102';
+import { store } from './data.js?v=2027010101';
+import { loadWeather, WMO } from './weather.js?v=2027010101';
+import { guidance, STAGES, STAGE_NAME, leafYear, ageLabel, calendarStage, mildewRisk, mildewLevel, MILDEW_LEVELS } from './guide.js?v=2027010101';
+import { addBase, mapKeys, rememberKeys } from './basemaps.js?v=2027010101';
+import { renderPhotos, photoChecklist, checklistHtml, bindChecklist } from './gallery.js?v=2027010101';
+import { loadSeason } from './season.js?v=2027010101';
+import { registerApp, watchUpdates, fill as installCard } from './install.js?v=2027010101';
+import { readFootage, planFor, blockFor, shrinkPhoto, shrinkVideo, posterFrame, fmtDuration, fmtHeight, isOverview, overviewLayer, photoMetaFromUrl } from './drone.js?v=2027010101';
+import { hiddenTag, vineOf } from './vines.js?v=2027010101';
+import { CATEGORIES, PROTOCOLS, PROTOCOL, parseReadings, suggestFor, vinesPerAcre, PEST_METRICS, pressure } from './protocols.js?v=2027010101';
 
 // ---------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -133,7 +134,7 @@ const lazy = (file, fn) => async (el, params) => {
   let mod; try { mod = await file(); } catch { el.innerHTML = '<div class="card">This page could not load. Check your connection, then open it again.</div>'; return null; }
   return el.isConnected ? mod[fn](ctx, el, params) : null;
 };
-const simulateMod = () => import('./simulate.js?v=2026123102'), cellarMod = () => import('./cellar.js?v=2026123102');
+const simulateMod = () => import('./simulate.js?v=2027010101'), cellarMod = () => import('./cellar.js?v=2027010101');
 const PAGES = { today: renderToday, log: renderLog, measure: renderMeasure, scout: renderScout, drone: renderDrone, blocks: renderBlocks, data: renderData,
   simulate: lazy(simulateMod, 'renderSimulate'), cellar: lazy(cellarMod, 'renderCellar'), photos: (el, params) => renderPhotos(ctx, el, params) };
 const HOSTED = new Set(['simulate', 'cellar', 'photos']);   // pages that get their own element and may return a clean-up function
@@ -165,7 +166,7 @@ const season = () => seasonJob ||= (S.settings?.lat == null ? Promise.reject(new
 const ctx = {
   store, S, main, dlg, $, esc, toast, canEdit: () => canEdit(), confirmDialog, openEditor, openRecord, openReport, fmtDate, fmtNum: v => fmtNum(v), todayStr, blockName, blockColor, svg, recRow: r => recRow(r), bindRecRows,
   get profile() { return S.profile || {}; }, blockInfo, season, go: h => { if (location.hash === h) route(); else location.hash = h; }, rerender: route,
-  openBlockFacts: b => openBlock(S.blocks.find(x => x.id === b.id) || b), mildewCardHtml: () => S.weather ? mildewCard(S.weather, guidance(S.weather, S.blocks, S.weather.todayStr)) : '',
+  picture, openBlockFacts: b => openBlock(S.blocks.find(x => x.id === b.id) || b), mildewCardHtml: () => S.weather ? mildewCard(S.weather, guidance(S.weather, S.blocks, S.weather.todayStr)) : '',
 };
 
 // Setup file (.json made by Claude for this vineyard): fills in block facts and adds any starter notes, once each.
@@ -173,10 +174,12 @@ async function loadSetup(file) {
   loadSetup.found = 0;
   const p = JSON.parse(await file.text());
   if (p._file !== 'vineyard-profile') throw new Error('That is not a vineyard setup file.');
-  const { log_entries = [], terrain, was = {}, outlines = {}, findings = [], ...rest } = p, old = S.profile || {};
+  const { log_entries = [], terrain, pictures = {}, was = {}, outlines = {}, findings = [], ...rest } = p, old = S.profile || {};
   const blocks = { ...rest.blocks };
   for (const [k, v] of Object.entries(old.blocks || {})) { const mine = Object.entries(v).filter(([f, x]) => f !== 'layout' && JSON.stringify(x) !== JSON.stringify(was[k]?.[f])); blocks[k] = { ...blocks[k], ...Object.fromEntries(mine) }; }   // anything you typed in the app wins; facts an older setup file got wrong (`was`) do not
-  const next = { ...old, ...rest, blocks, sheep: { ...rest.sheep, ...old.sheep } };
+  // Large pictures go to file storage once; the profile keeps where they are and which ground they show
+  const pics = { ...old.pictures }; for (const [k, { data, ...meta }] of Object.entries(pictures)) { const had = pics[k], size = data.length; if (had?.path && had.date === meta.date && had.size === size) { pics[k] = { ...had, ...meta }; continue; } pics[k] = { ...meta, size, path: await store.putPicture(k, await (await fetch(data)).blob()) }; if (had?.path) store.dropPicture(had.path).catch(() => {}); } picJobs.clear();
+  const next = { ...old, ...rest, pictures: pics, blocks, sheep: { ...rest.sheep, ...old.sheep } };
   await store.saveDoc('profile', next); S.profile = next; if (terrain) await store.saveDoc('terrain', terrain);
   // A better block outline replaces the first rough one, but never one drawn or edited in the app
   for (const b of S.blocks) { const o = outlines[b.name]; if (o && JSON.stringify(b.polygon) === JSON.stringify(o.was)) Object.assign(b, await store.saveBlock({ ...b, polygon: o.now })); }
@@ -191,14 +194,21 @@ async function loadSetup(file) {
   for (const f of findings) { const tag = 'setup-' + f.key; if (have.has(tag)) continue; await saveFinding(findingFrom(f), [tag]); loadSetup.found++; }
   return n;
 }
+// A picture from the setup file, ready to draw: { image, meta }, or null when there is none
+const picJobs = new Map();
+function picture(name) {
+  const meta = S.profile?.pictures?.[name]; if (!meta?.path) return Promise.resolve(null);
+  if (!picJobs.has(name)) picJobs.set(name, store.fileUrl(meta.path).then(u => fetch(u)).then(r => { if (!r.ok) throw new Error('picture ' + r.status); return r.blob(); }).then(b => createImageBitmap(b)).then(image => ({ image, meta })).catch(e => { console.warn('Picture not loaded', name, e); picJobs.delete(name); return null; }));
+  return picJobs.get(name);
+}
 function setupPicker(el) {
   el.querySelectorAll('input[data-setup]').forEach(i => i.onchange = async e => {
-    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    const f = e.target.files[0]; if (!f) return; e.target.value = ''; if (f.size > 1e6) toast('Loading the setup file…', 6000);
     try { const n = await loadSetup(f); if (dlg.open) dlg.close(); toast(`Vineyard setup loaded${n ? `, with ${n} note${n === 1 ? '' : 's'} added to the log` : ''}${loadSetup.found ? `, with ${loadSetup.found} problem${loadSetup.found === 1 ? '' : 's'} added to the Scout map` : ''}`, 5000); route(); }
     catch (err) { toast('Could not load that file: ' + err.message, 5000); }
   });
 }
-const setupBanner = () => { const first = !S.profile?.blocks; return canEdit() && S.blocks.length && (first || !(S.profile.version >= 3)) ? `<div class="banner row"><span style="flex:1 1 240px"><b>One file to add.</b> ${first ? 'Load your vineyard setup file to fill in block names, plant source, cover crop, trees and buildings, and your 2026 wines.' : 'Load your new vineyard setup file to put the rows, vines and grow tubes from your December 31 drone photos in the 3D view, and the problems they show on the Scout map. What you typed in the app stays.'}</span><label class="btn small filebtn">Choose setup file<input type="file" data-setup accept=".json,application/json"></label></div>` : ''; };
+const setupBanner = () => { const first = !S.profile?.blocks; return canEdit() && S.blocks.length && (first || !(S.profile.version >= 4)) ? `<div class="banner row"><span style="flex:1 1 240px"><b>One file to add.</b> ${first ? 'Load your vineyard setup file to fill in block names, plant source, cover crop, trees and buildings, and your 2026 wines.' : 'Load your new vineyard setup file to put your December 31 drone photo on the 3D ground and give every Vermentino vine its number. It is a larger file, so give it up to a minute. What you typed in the app stays.'}</span><label class="btn small filebtn">Choose setup file<input type="file" data-setup accept=".json,application/json"></label></div>` : ''; };
 
 const demoBanner = () => store.mode === 'demo' ? `<div class="banner"><b>Demo mode.</b> Records are saved only in this browser and uploaded files last until you reload. Add your Supabase keys in <code>js/config.js</code> to store everything in the cloud.</div>` : '';
 const canEdit = () => S.me?.role === 'editor';
@@ -291,7 +301,7 @@ function blockStatusCard(G) {
 // ---------- LOG
 const recRow = r => `<button class="rec" data-id="${esc(r.id)}"><span class="ico">${svg(KIND[r.kind]?.icon)}</span><span style="flex:1">
   <div class="t">${esc(r.title)}</div><div class="m">${esc([fmtDate(r.record_date), KIND[r.kind]?.label || r.kind, blockName(r.block_id), r.file_name].filter(Boolean).join(' · '))}</div>
-  ${r.body ? `<div class="snip">${esc(r.body)}</div>` : ''}${r.tags?.length ? `<div style="margin-top:4px">${r.tags.filter(t => !t.startsWith('setup-')).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}</span></button>`;
+  ${r.body ? `<div class="snip">${esc(r.body)}</div>` : ''}${r.tags?.length ? `<div style="margin-top:4px">${r.tags.filter(t => !hiddenTag(t)).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}</span></button>`;
 function bindRecRows(el, rows) { el.querySelectorAll('.rec').forEach(b => b.onclick = () => openRecord(rows.find(r => r.id === b.dataset.id))); }
 
 function renderLog() {
@@ -331,22 +341,25 @@ async function openRecord(r) {
     const url = await store.fileUrl(r.file_path);
     const ft = r.file_type || '';
     const glb = /\.glb$/i.test(r.file_name || '') || ft === 'model/gltf-binary';
-    if (glb) loadModelViewer();
+    const splat = /\.(spz|ply|splat|ksplat|sog)$/i.test(r.file_name || ''); if (glb) loadModelViewer();
     media = glb ? `<model-viewer src="${esc(url)}" camera-controls touch-action="pan-y" auto-rotate shadow-intensity="0" exposure="1" alt="${esc(r.title)}" style="width:100%;height:min(60vh,460px);background:#dfe6d8;border-radius:12px"></model-viewer><p class="muted small" style="margin:6px 0 0">Drag to turn it, pinch or scroll to zoom.</p>`
+      : splat ? `<iframe src="splat.html?v=2027010101" title="3D scan" data-splat style="width:100%;height:min(60vh,460px);border:0;border-radius:12px;background:#dfe6d8"></iframe>`
       : ft.startsWith('image') ? `<img src="${esc(url)}" alt="">` : ft.startsWith('audio') ? `<audio controls src="${esc(url)}"></audio>`
       : ft.startsWith('video') ? `<video controls playsinline src="${esc(url)}"></video>` : '';
     media = `<div class="media" style="margin-top:12px">${media}<div class="row" style="margin-top:8px"><a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">Open ${esc(r.file_name)}</a><span class="muted small">${fmtSize(r.file_size || 0)}</span></div><div id="pv"></div></div>`;
   }
   dlg.innerHTML = `<div class="dh"><span class="ico" style="color:var(--vine)">${svg(KIND[r.kind]?.icon)}</span><h3 style="flex:1">${esc(r.title)}</h3><button class="btn small" id="x" aria-label="Close">Close</button></div>
   <div class="db"><div class="muted small">${esc([fmtDate(r.record_date), KIND[r.kind]?.label, blockName(r.block_id), r.created_by && r.created_by !== 'demo' ? 'by ' + r.created_by : ''].filter(Boolean).join(' · '))}</div>
-  ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.filter(t => !t.startsWith('setup-')).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
+  ${r.tags?.length ? `<div style="margin-top:6px">${r.tags.filter(t => !hiddenTag(t)).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</div>` : ''}
   ${r.body ? `<p class="pre">${esc(r.body)}</p>` : ''}
   ${ms.length ? `<table style="margin-top:10px"><thead><tr><th>Measurement</th><th class="n">Value</th><th>Unit</th><th class="n">Readings</th></tr></thead><tbody>${ms.map(m => `<tr><td>${esc(m.metric)}</td><td class="n">${esc(fmtNum(m.value))}${m.sd != null ? ` <span class="muted small">± ${esc(fmtNum(m.sd))}</span>` : ''}</td><td>${esc(m.unit)}</td><td class="n muted small">${m.n > 1 ? esc(m.n) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   ${r.lat != null || ex(r).track?.length ? '<div id="rmap" class="spotmap" style="margin-top:12px"></div>' : ''}
   ${media}</div>
-  <div class="df">${canEdit() ? `<button class="btn danger" id="del">Delete</button><span class="spacer"></span>${r.tags?.includes('drone') && !r.tags.includes('scouting') && r.kind !== 'document' ? '<button class="btn" id="flag">Flag a problem here</button>' : ''}<button class="btn primary" id="ed">Edit</button>` : ''}</div>`;
+  <div class="df">${canEdit() ? `<button class="btn danger" id="del">Delete</button><span class="spacer"></span>${vineOf(r) ? `<button class="btn" id="tovine">See vine ${vineOf(r).n}</button>` : ''}${r.tags?.includes('drone') && !r.tags.includes('scouting') && r.kind !== 'document' ? '<button class="btn" id="flag">Flag a problem here</button>' : ''}<button class="btn primary" id="ed">Edit</button>` : ''}</div>`;
   dlg.showModal();
   $('#x', dlg).onclick = () => dlg.close();
+  $('#tovine', dlg)?.addEventListener('click', () => { const q = vineOf(r); dlg.close(); ctx.go(`#simulate/vine/${q.block}/${q.n}`); });
+  const fr = $('[data-splat]', dlg); if (fr) { const url = await store.fileUrl(r.file_path), hear = e => { if (e.source !== fr.contentWindow || e.data?.ready !== 'splat') return; removeEventListener('message', hear); fr.contentWindow.postMessage({ scan: url, name: r.file_name }, location.origin); }; addEventListener('message', hear); fr.src = fr.src; }
   if ($('#rmap', dlg) && window.L) {
     const L = window.L, rm = L.map($('#rmap', dlg)); addBase(L, rm, S.settings, toast);
     S.blocks.forEach((b, i) => b.polygon?.length && L.polygon(b.polygon, { color: blockColor(b, i), weight: 2, fillOpacity: .06, interactive: false }).addTo(rm));
