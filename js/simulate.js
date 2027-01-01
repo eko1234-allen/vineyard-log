@@ -4,9 +4,11 @@
 //
 // Runs are worked out once per block, weather choice and plan, then kept, so dragging the date
 // only looks things up. Numbers come from js/sim.js; nothing here invents them.
-import { loadSeason, buildSeries, ensemble, SCENARIOS } from './season.js?v=2026123102';
-import { simulate, defaultPlan, PRACTICES, RISKS, riskLevel, riskGrid, sheepPlan } from './sim.js?v=2026123102';
-import { STAGE_NAME } from './guide.js?v=2026123102';
+import { loadSeason, buildSeries, ensemble, SCENARIOS } from './season.js?v=2027010101';
+import { simulate, defaultPlan, PRACTICES, RISKS, riskLevel, riskGrid, sheepPlan } from './sim.js?v=2027010101';
+import { STAGE_NAME } from './guide.js?v=2027010101';
+
+import { loadVines, vineCard, vineMap } from './vines.js?v=2027010101';
 
 const DAY = 864e5;
 const LEVEL = { low: 'Low', moderate: 'Moderate', high: 'High' };
@@ -162,8 +164,8 @@ function bindReports(ctx, el) {
 }
 
 /* ---------- the page ---------- */
-const TABS = [['growth', 'Growth'], ['risks', 'Risks'], ['practice', 'Try a practice'], ['sheep', 'Sheep'], ['notes', 'How it works']];
-const keep = { view: 'field', block: 'all', scenario: 'expected', layer: null, tab: 'growth', risk: 'near', date: null };   // remembered while the app is open
+const TABS = [['vines', 'Each vine'], ['growth', 'Growth'], ['risks', 'Risks'], ['practice', 'Try a practice'], ['sheep', 'Sheep'], ['notes', 'How it works']];
+const keep = { view: 'field', block: 'all', scenario: 'expected', layer: null, vine: null, numbers: true, tab: 'growth', risk: 'near', date: null };   // remembered while the app is open
 
 export async function renderSimulate(ctx, el, params) {
   const { esc, toast, store } = ctx, $ = s => el.querySelector(s);
@@ -173,6 +175,7 @@ export async function renderSimulate(ctx, el, params) {
   let M; try { M = await model(ctx); } catch (e) { console.error(e); if (el.isConnected) el.innerHTML = `<div class="card">The simulation could not start: ${esc(e.message)}</div>`; return; }
   if (!el.isConnected) return;
   if (!M.blocks.length) { el.innerHTML = '<div class="card"><h2>Simulate</h2><p>Add your blocks first, then the season can be simulated.</p><a class="btn" href="#blocks">Go to Blocks</a></div>'; return; }
+  const mapped = M.blocks.find(b => b.layout?.rows?.length && planted(b)); if (want === 'vine' && params[2]) { const b = M.blocks.find(b => b.id === params[1]); if (b?.layout) { keep.vine = { id: b.id, n: +params[2] }; keep.block = b.id; keep.view = 'field'; } }
   const today = M.season.today, st = keep; let alive = true, playing = 0, frame = 0, field = null, vine = null, charts = [], ens = {}, showWhat = false;
   if (!st.date || st.date < M.from || st.date > M.to) st.date = clamp2(today, M.from, M.to);
   if (st.block !== 'all' && !M.blocks.some(b => b.id === st.block)) st.block = 'all';
@@ -194,7 +197,7 @@ export async function renderSimulate(ctx, el, params) {
   <div class="row"><h2 class="grow">Vineyard in 3D</h2><div class="seg" role="group" aria-label="What to show"><button type="button" data-view="field">Whole vineyard</button><button type="button" data-view="vine">Close-up vine</button></div></div>
   <div class="chips scrollx" id="s-blocks" role="group" aria-label="Block"></div>
   <div class="sim-top"><div><div class="stage3"><div id="s-field" class="box3"><p class="muted">Loading the 3D view…</p></div><div id="s-vine" class="box3" hidden><p class="muted">Loading the vine…</p></div></div>
-    <div id="s-lit" class="small" hidden></div></div>
+    <div id="s-lit" class="small" hidden></div><div id="s-one"></div></div>
   <div class="card sim-side">
     <p class="sim-date"><b id="s-date"></b> <span class="muted small" id="s-src"></span></p>
     <p id="s-say" aria-live="polite"></p>
@@ -211,16 +214,32 @@ export async function renderSimulate(ctx, el, params) {
   const sceneBlocks = () => M.blocks;
   const dead = (id, msg) => { const b = $(id); if (b) b.innerHTML = `<p class="muted">${esc(msg)}</p>`; };
   // Real ground heights: from the setup file, or fetched once. Never holds the view up for long.
-  const ground = () => Promise.race([import('./terrain.js?v=2026123102').then(m => m.loadTerrain({ store, center: [ctx.S.settings?.lat, ctx.S.settings?.lon], save: ctx.canEdit() })), new Promise(ok => setTimeout(ok, 8000, null))]).catch(() => null);
+  const ground = () => Promise.race([import('./terrain.js?v=2027010101').then(m => m.loadTerrain({ store, center: [ctx.S.settings?.lat, ctx.S.settings?.lon], save: ctx.canEdit() })), new Promise(ok => setTimeout(ok, 8000, null))]).catch(() => null);
   let fieldLoad = null, vineLoad = null, vineFor = '';
   function need3d() {
-    if (st.view === 'field' && !field && !fieldLoad) fieldLoad = Promise.all([import('./field3d.js?v=2026123102'), ground()]).then(([m, terrain]) => { if (!alive) return; const box = $('#s-field'); box.textContent = '';
-      field = m.mountField(box, { blocks: sceneBlocks(), features: M.features, terrain, center: [ctx.S.settings?.lat, ctx.S.settings?.lon], onPick: (kind, id) => { if (kind === 'block' && M.blocks.some(b => b.id === id)) pickBlock(id, true); } }); if (st.block !== 'all') { field.select(st.block); field.view(st.block); } show(); })
+    if (st.view === 'field' && !field && !fieldLoad) fieldLoad = Promise.all([import('./field3d.js?v=2027010101'), ground()]).then(([m, terrain]) => { if (!alive) return; const box = $('#s-field'); box.textContent = '';
+      field = m.mountField(box, { blocks: sceneBlocks(), features: M.features, terrain, center: [ctx.S.settings?.lat, ctx.S.settings?.lon], onPick: (kind, id, n) => { if (kind === 'vine') return pickVine(n, { id }); if (kind === 'block' && M.blocks.some(b => b.id === id)) pickBlock(id, true); } }); if (st.block !== 'all') { field.select(st.block); field.view(st.block); } show(); ctx.picture?.('ground').then(p => { if (p && alive) field?.setGround(p); }); toField(true); })
       .catch(e => { console.error(e); dead('#s-field', 'The 3D view could not open on this device. Everything below still works.'); });
     if (st.view === 'vine') { const b = one(), color = /verment|picpoul|blanc|chard|white/i.test(b.variety || '') ? 'white' : 'red', k = (b.variety || '') + color;
-      if (vineFor !== k) { vineFor = k; vineLoad = import('./vine3d.js?v=2026123102').then(m => { if (!alive || vineFor !== k) return; const box = $('#s-vine'); vine?.dispose?.(); box.textContent = '';
+      if (vineFor !== k) { vineFor = k; vineLoad = import('./vine3d.js?v=2027010101').then(m => { if (!alive || vineFor !== k) return; const box = $('#s-vine'); vine?.dispose?.(); box.textContent = '';
         vine = m.mountVine(box, { variety: b.variety, color, onPick: id => partWords(m.VINE_PARTS.find(p => p.id === id)) }); vine.parts = m.VINE_PARTS; partWords(null); show(); })
         .catch(e => { console.error(e); vineFor = ''; dead('#s-vine', 'The vine model could not open on this device.'); }); } }
+  }
+  /* ---- one vine at a time ---- */
+  const sets = new Map(); let V = null;   // the block whose vines are on show
+  const vineJob = b => { if (!sets.has(b.id)) sets.set(b.id, loadVines(ctx, b, M.reports).catch(e => { console.error(e); return null; })); return sets.get(b.id); };
+  function toField(fly) { if (!field || !V) return; field.numbers?.(st.numbers); field.setVines({ [V.block.id]: { numbers: V.numbers, info: V.info() } }); if (st.vine?.id === V.block.id) field.pickVine(V.block.id, st.vine.n, { fly }); }
+  function drawVine() {
+    const box = $('#s-one'); if (!box) return; if (!V || st.block !== 'all' && st.block !== V.block.id) { box.innerHTML = ''; return; }
+    vineCard(ctx, box, V, st.vine?.n ?? null, { numbersOn: st.numbers, onNumbers: on => { st.numbers = on; field?.numbers?.(on); }, onPick: (n, saved) => { if (saved) toField(false); pickVine(n, { fly: !saved }); }, onClose: () => pickVine(null), onPart: () => { st.view = 'vine'; drawChips(); need3d(); show(); } });
+  }
+  function pickVine(n, { id = V?.block.id, fly = true } = {}) {
+    if (!V || id !== V.block.id) return; stop(); const was = st.block; st.vine = n == null || !V.byN.has(n) ? null : { id, n }; if (st.vine && was !== id) { st.block = id; lw = ''; field?.select(id); }
+    field?.pickVine(id, st.vine?.n ?? null, { fly }); if (!st.vine) field?.view(id); drawChips(); drawVine(); show(); if (st.tab === 'vines' || st.block !== was) drawTab();
+  }
+  function tabVines(box) {
+    if (!mapped) { box.innerHTML = '<div class="card"><h3>Every vine by its number</h3><p>Load your newest vineyard setup file first. It holds where each vine stands, measured from the drone photos.</p><a class="btn" href="#today">Go to Today to load it</a></div>'; return; }
+    if (!V) { box.innerHTML = '<p class="muted">Loading the vines…</p>'; return; } vineMap(ctx, box, V, st.vine?.n, n => { st.view = 'field'; pickVine(n); $('.sim').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
   }
   let lit = null;
   function partWords(p) {
@@ -243,9 +262,11 @@ export async function renderSimulate(ctx, el, params) {
     const sl = $('#s-slide'); sl.value = gap(M.from, st.date); sl.setAttribute('aria-valuetext', nice(st.date));
     let G = null; if (st.layer) { G = {}; for (const b of M.blocks) if (b.polygon?.length > 2) G[b.id] = gridFor(b, states[b.id], st.date); }
     try { if (st.view === 'field') field?.update({ date: st.date, states, layer: st.layer ? { risk: st.layer, grids: G } : null });
-      else vine?.show(s1, { plan: planOf(one()), marks: st.layer ? [st.layer] : riskIds().filter(r => riskLevel(s1.risk?.[r] || 0) === 'high').slice(0, 3), cover: s1.cover }); } catch (e) { console.error(e); }
+      else vine?.show({ ...s1, ...own() }, { plan: planOf(one()), one: st.vine && V ? { n: st.vine.n, tube: V.byN.get(st.vine.n)?.tube, off: V.byN.get(st.vine.n)?.status === 'dead' } : null, marks: st.layer ? [st.layer] : riskIds().filter(r => riskLevel(s1.risk?.[r] || 0) === 'high').slice(0, 3), cover: s1.cover }); } catch (e) { console.error(e); }
     layerWords(states, G); if (!playing || gap(M.from, st.date) % 4 === 0) charts.forEach(c => c.date(st.date));
   }
+  // What was measured on the chosen vine replaces the block's estimate in its close-up
+  function own() { const v = st.vine && V?.byN.get(st.vine.n), o = {}; if (!v) return o; const late = l => l?.find(q => q.date <= st.date && gap(q.date, st.date) < 200)?.v; const t = late(v.trunk), h = late(v.height); if (t) o.trunkIn = t; if (h) o.heightIn = h; return o; }
   let lw = '';
   function layerWords(states, G) {
     const box = $('#s-layer'); if (!st.layer) { if (lw) box.innerHTML = lw = ''; return; }
@@ -266,7 +287,7 @@ export async function renderSimulate(ctx, el, params) {
     const has = one(), sm = runOf(has).summary; el.querySelectorAll('[data-jump]').forEach(b => { const k = b.dataset.jump; b.disabled = k !== 'today' && !jumpDate(k); });
   }
   const jumpDate = k => { if (k === 'today') return today; const b = planted(one()) ? one() : M.blocks.find(planted); return b ? runOf(b).summary[k] : null; };
-  function pickBlock(id, from3d) { stop(); st.block = id; if (st.view === 'vine' && !planted(one())) st.view = 'field'; field?.select(id === 'all' ? null : id); if (!from3d) field?.view(id === 'all' ? 'all' : id); drawChips(); need3d(); lw = ''; show(); drawTab(); }
+  function pickBlock(id, from3d) { stop(); st.block = id; if (st.vine && st.vine.id !== id) { st.vine = null; field?.pickVine?.(null, null); } if (st.view === 'vine' && !planted(one())) st.view = 'field'; field?.select(id === 'all' ? null : id); if (!from3d) field?.view(id === 'all' ? 'all' : id); drawChips(); need3d(); lw = ''; show(); drawTab(); drawVine(); }
   function stop() { if (playing) { cancelAnimationFrame(playing); playing = 0; } const b = $('#s-play'); if (b) b.textContent = 'Play the season'; }
   function play() {
     if (playing) { stop(); return show(); }
@@ -276,7 +297,7 @@ export async function renderSimulate(ctx, el, params) {
   }
 
   /* ---- tabs ---- */
-  function drawTab() { charts = []; const box = $('#s-tab'); box.innerHTML = ''; ({ growth: tabGrowth, risks: tabRisks, practice: tabPractice, sheep: tabSheep, notes: tabNotes }[st.tab])(box); }
+  function drawTab() { charts = []; const box = $('#s-tab'); box.innerHTML = ''; ({ vines: tabVines, growth: tabGrowth, risks: tabRisks, practice: tabPractice, sheep: tabSheep, notes: tabNotes }[st.tab])(box); }
 
   // Growth: one small chart per measure, key dates with a range, and how your own readings compare
   const MET = [
@@ -457,6 +478,7 @@ export async function renderSimulate(ctx, el, params) {
   $('#s-slide').oninput = e => { if (playing) stop(); st.date = addDays(M.from, +e.target.value); later(); };
   $('#s-sc').onchange = e => { st.scenario = e.target.value; lw = ''; drawChips(); show(); drawTab(); };
   let rw = el.clientWidth; const ro = new ResizeObserver(() => { const w = el.clientWidth; if (w && Math.abs(w - rw) > 4) { rw = w; field?.resize?.(); if (st.tab === 'growth') $('#s-tab')._redraw?.(); } }); ro.observe(el);
+  if (mapped) vineJob(mapped).then(v => { if (!alive || !v) return; V = v; if (st.vine && !V.byN.has(st.vine.n)) st.vine = null; toField(true); drawVine(); if (st.vine && st.view === 'vine') show(); if (st.tab === 'vines') drawTab(); });
   drawChips(); need3d(); show(); drawTab(); charts.forEach(c => c.date(st.date));
   return () => { alive = false; stop(); cancelAnimationFrame(frame); ro.disconnect(); el.onclick = null; field?.dispose?.(); vine?.dispose?.(); };
 }

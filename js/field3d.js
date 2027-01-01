@@ -3,13 +3,15 @@
 //
 //   const f = mountField(el, { blocks, features, terrain, center: [lat, lon], onPick(kind, id) });   // terrain from terrain.js, or null for flat ground
 //   f.update({ date, states: { [blockId]: DayState }, layer: null | { risk, grids: { [blockId]: { cells, cellFt } } } });
+//   f.setGround({ image, meta });   the real ground from an overhead photo; meta = lat/lon under three corners
+//   f.setVines({ [blockId]: { numbers: [[n, ...] per row], info: { n: { off, size } } } });  f.pickVine(blockId, n, { fly });   onPick('vine', blockId, n)
 //   f.view('all' | 'top' | 'row' | 'sheep' | blockId); f.select(blockId); f.resize(); f.dispose();
 //
 // Units are feet: x east, z south, y up. It draws only when something changes, except while sheep are grazing.
 import * as THREE from 'three';
-import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2026123102';
-import { makeTerrain } from './terrain.js?v=2026123102';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2026123102';
+import { grow, gritTexture, gritty, sprigTexture, postGeometry, treeGeometry, SPECIES, speciesOf, mountNear, keepFull, hash } from './near.js?v=2027010101';
+import { makeTerrain } from './terrain.js?v=2027010101';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, isDark, dayOfYear, canvas, texture, groundTexture, caneTexture, coverTexture, stage, free, sunAt, skyDome, paint, merge, roundNormals, bothSides } from './kit3d.js?v=2027010101';
 
 const FT = 364567;   // feet in one degree of latitude
 const POST = 20, ROW_INSET = 6;
@@ -109,12 +111,13 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
   const own = blocks.filter(b => b.polygon?.length > 2 && b.status !== 'removed');
   const all = own.flatMap(b => b.polygon), O = center?.[0] != null ? center : all.length ? [all.reduce((s, p) => s + p[0], 0) / all.length, all.reduce((s, p) => s + p[1], 0) / all.length] : [0, 0];
   const kx = FT * Math.cos(O[0] * Math.PI / 180), XZ = ([la, lo]) => [(lo - O[1]) * kx, -(la - O[0]) * FT], toLL = (x, z) => [O[0] - z / FT, O[1] + x / kx];
-  const st = stage(el, { fov: 40, near: 1, far: terrain ? 17000 : 6000, tone: 1.02, zoomPlane: 'ground' }), { scene, camera, controls, renderer } = st;
+  const st = stage(el, { fov: 40, near: 1, far: terrain ? 17000 : 6000, tone: 1.05, zoomPlane: 'ground', fine: Math.min(innerWidth, innerHeight) < 600 ? 24 : 44 }), { scene, camera, controls, renderer } = st;
   controls.maxPolarAngle = 1.53; controls.minDistance = 2.5; controls.maxDistance = 1800; controls.screenSpacePanning = false;
 
   // ---------- light, sky and the land around
   const sun = new THREE.DirectionalLight('#fff3dc', 3), hemi = new THREE.HemisphereLight('#dcebff', '#8d8258', 1.5);
   sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); if (Math.min(innerWidth, innerHeight) < 600) sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .5; sun.shadow.intensity = .85; scene.add(sun, sun.target, hemi);
+  const sky = skyDome(terrain ? 15500 : 5600); scene.add(sky); st.before.push(() => { sky.position.copy(camera.position); return false; });
   const xs = [], zs = []; own.forEach(b => b.polygon.map(XZ).forEach(([x, z]) => { xs.push(x); zs.push(z); }));
   if (!xs.length) { xs.push(-150, 150); zs.push(-150, 150); }
   const box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }, C = V((box.x0 + box.x1) / 2, 0, (box.z0 + box.z1) / 2), span = Math.max(box.x1 - box.x0, box.z1 - box.z0, 120);
@@ -327,11 +330,78 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
     const full = span * .78, d = camera.position.distanceTo(controls.target), q = clamp(d * 1.15, 34, full), want = q > full * .8 ? aimAt.copy(C) : aimAt.copy(controls.target).setY(ht(controls.target.x, controls.target.z)), moved = q / focQ > 1.3 || focQ / q > 1.5 || want.distanceTo(foc) > focQ * .3; if (!force && !moved) return false; if (!force && now - lastShade < 160) return true;
     const Q2 = moved || force ? q : focQ, sc = sun.shadow.camera; focQ = Q2; foc.copy(want); lastShade = now; sun.target.position.copy(want); sun.position.copy(want).addScaledVector(sunDir, 1200); sun.target.updateMatrixWorld(); sc.left = sc.bottom = -Q2; sc.right = sc.top = Q2; sc.near = Math.max(50, 1200 - Q2 * 1.6 - 60); sc.far = 1200 + Q2 * 1.6 + 60; sc.updateProjectionMatrix(); sun.shadow.bias = -.0005; sun.shadow.normalBias = clamp(Q2 / 1100, .025, .5); st.shadows(); return false;
   }
+  // At rest: half the drawings take light from the sun's disc, half from a spot somewhere in the sky
+  const way = V(), skyLight = new THREE.Color(), hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }; let kept = null;
+  const shine = d => { sun.position.copy(foc).addScaledVector(d, 1200); sun.target.position.copy(foc); sun.target.updateMatrixWorld(); st.shadows(); };
+  st.refine = {
+    sample(i) {
+      if (!kept) kept = { sun: sun.intensity, hemi: hemi.intensity, soft: sun.shadow.intensity, col: sun.color.clone() }; const j = (i >> 1) + 1; hemi.intensity = kept.hemi * .38; sun.shadow.intensity = 1;
+      if (i % 2) { sun.color.copy(kept.col); sun.intensity = kept.sun * 2; const a = hal(j, 2) * TAU, q = Math.sqrt(hal(j, 3)) * .022; way.copy(sunDir).add(V(Math.cos(a) * q, Math.sin(a * 2) * q * .4, Math.sin(a) * q)).normalize(); }
+      else { sun.color.copy(skyLight.copy(hemi.color)); sun.intensity = kept.hemi * .62 * 1.5 * 2; const a = hal(j, 2) * TAU, y = Math.sqrt(lerp(.06, 1, hal(j, 3))), q = Math.sqrt(1 - y * y); way.set(Math.cos(a) * q, y, Math.sin(a) * q); }
+      shine(way);
+    },
+    end() { if (!kept) return; sun.intensity = kept.sun; hemi.intensity = kept.hemi; sun.color.copy(kept.col); sun.shadow.intensity = kept.soft; kept = null; shine(sunDir); },
+  };
   let settle = 0; st.before.push(now => {
     card.value.copy(near.R.card); tuftR.value.copy(near.R.tuft); treeFar.value.copy(near.R.t2);
     const d = camera.position.distanceTo(controls.target), n = clamp(d * .02, .15, 4); if (Math.abs(camera.near / n - 1) > .15) { camera.near = n; camera.updateProjectionMatrix(); }
     const f = near.tick(now, st.slow), late = aim(false, now); if (f === true) { clearTimeout(settle); settle = setTimeout(() => { if (settle < 0) return; st.shadows(); st.ask(); }, 180); } return f === 'later' || late;
   });
+  // ---------- the real ground: an overhead photo laid where it was taken. Plants then stand only where the photo is green.
+  let photo = null;
+  function setGround(pic) {
+    if (!pic?.image || !pic.meta?.tl) return; const { image, meta } = pic, A = XZ(meta.tl), Bx = XZ(meta.tr), Cx = XZ(meta.bl), ux = Bx[0] - A[0], uz = Bx[1] - A[1], vx = Cx[0] - A[0], vz = Cx[1] - A[1], det = ux * vz - uz * vx;
+    const UV = (x, z) => { x -= A[0]; z -= A[1]; return [(x * vz - z * vx) / det, (z * ux - x * uz) / det]; }, trim = meta.trim || [0, 0, 0, 0], fade = meta.fade || [.05, .05, .05, .05];
+    const cap = Math.min(renderer.capabilities.maxTextureSize, phone ? 2048 : 4096), k = Math.min(1, cap / image.width), pic2 = k < 1 ? canvas(Math.round(image.width * k), Math.round(image.height * k), (g, w, h) => g.drawImage(image, 0, 0, w, h)) : canvas(image.width, image.height, g => g.drawImage(image, 0, 0)), tex = texture(pic2, { aniso: 16 });
+    const at = (u, v) => [A[0] + ux * u + vx * v, A[1] + uz * u + vz * v], geo = T.drape([[trim[0], trim[1]], [1 - trim[2], trim[1]], [1 - trim[2], 1 - trim[3]], [trim[0], 1 - trim[3]]].map(q => at(...q)), .2), p = geo.attributes.position, uv = geo.attributes.uv; for (let i = 0; i < p.count; i++) { const [u, v] = UV(p.getX(i), p.getZ(i)); uv.setXY(i, u, 1 - v); }
+    const seen = { value: 1 }, mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, transparent: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, bumpMap: gritS.clone(), bumpScale: 3 }); mat.bumpMap.repeat.set(26, 20); mat.bumpMap.needsUpdate = true;
+    mat.onBeforeCompile = sh => { sh.uniforms.uSeen = seen; sh.fragmentShader = 'uniform float uSeen;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec4 lo = vec4(${[trim[0], trim[3], trim[2], trim[1]].map(q => q.toFixed(4)).join()}), fd = vec4(${[fade[0], fade[3], fade[2], fade[1]].map(q => q.toFixed(4)).join()}), e = vec4(vMapUv, 1. - vMapUv) - lo; vec4 f = smoothstep(vec4(0.), fd, e + (texture2D(bumpMap, vBumpMapUv * .13).r - .5) * .02); diffuseColor.a = f.x * f.y * f.z * f.w * uSeen;
+        float near1 = 1. - smoothstep(12., 120., length(vViewPosition)); float g1 = texture2D(bumpMap, vBumpMapUv).r, g2 = texture2D(bumpMap, vBumpMapUv * .37 + .31).r; diffuseColor.rgb *= mix(1., .45 + .72 * g1 + .4 * g2, near1); }`); }; mat.customProgramCacheKey = () => 'photo' + trim + fade;
+    const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.renderOrder = 1.5; scene.add(mesh);
+    // Small copy to read colours from: how green each spot is
+    const W = 1024, H = Math.round(W * image.height / image.width), px = canvas(W, H, g => g.drawImage(image, 0, 0, W, H)).getContext('2d').getImageData(0, 0, W, H).data;
+    const read = (x, z) => { const [u, v] = UV(x, z); if (u < trim[0] + fade[0] || u > 1 - trim[2] || v < trim[1] || v > 1 - trim[3]) return null; const i = (Math.min(H - 1, Math.floor(v * H)) * W + Math.min(W - 1, Math.floor(u * W))) * 4, a = px[i], b = px[i + 1], c = px[i + 2]; return { green: clamp((2 * b - a - c - 4) / 34), r: a / 255, g: b / 255, b: c / 255 }; };
+    photo = { mesh, mat, seen, read, date: meta.date, on: false, tex };
+    for (const o of B) { let inn = 0; for (const [x, z] of o.P) if (read(x, z)) inn++; if (inn < o.P.length * .6 || !o.tufts.length) continue; o.photo = true;
+      const m = new THREE.Matrix4(), c = new THREE.Color(); let n = 0; const keep = []; for (let i = 0; i < o.tufts.length; i++) { const q = read(...o.tufts[i]); if (!q || q.green < .3 + .3 * hash(i, 4, 9)) continue; o.tuft.getMatrixAt(i, m); o.tuft.setMatrixAt(n, m); o.tuft.getColorAt(i, c); c.lerp(new THREE.Color().setRGB(q.r, q.g, q.b, THREE.SRGBColorSpace).multiplyScalar(2.2), .5); o.tuft.setColorAt(n, c); keep.push(o.tufts[i]); n++; } o.tufts = keep; o.tuft.instanceMatrix.needsUpdate = o.tuft.instanceColor.needsUpdate = true; }
+    near.photo = photo; if (cur) update({});
+  }
+  // The photo is the ground around the day it was taken, and gives way to the simulated ground as the season moves on
+  function photoDay() { if (!photo) return; const days = Math.abs((new Date(cur.date) - new Date(photo.date)) / 864e5) % 365.25, d = Math.min(days, 365.25 - days), far = Math.abs(new Date(cur.date) - new Date(photo.date)) / 864e5 > 200; photo.seen.value = far ? 0 : 1 - smooth(25, 60, d); photo.on = photo.seen.value > .5 && !cur.layer; photo.mesh.visible = photo.seen.value > .01; }
+
+  // ---------- one vine at a time: numbers, a marker on the chosen one, and labels that show when there is room
+  let vineSets = {}, one1 = null, numbersOn = true; const flags = [], pin = document.createElement('div'); pin.className = 'v3-vine-pin'; pin.hidden = true; st.overlay.append(pin);
+  const halo = new THREE.Mesh(new THREE.RingGeometry(.95, 1.2, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd45e', transparent: true, opacity: .95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -20 })); halo.visible = false; halo.renderOrder = 6; scene.add(halo);
+  function setVines(sets) {
+    vineSets = sets || {}; for (const o of B) { const S = vineSets[o.b.id]; if (!o.planted || !o.plan) continue; o.byN = new Map();
+      o.vines.forEach((v, i) => { v.n = S?.numbers?.[v.row]?.[v.k] ?? null; const f = v.n != null && S.info?.[v.n] || {}; v.off = !!f.off; v.size = f.size || 1; if (v.n != null) o.byN.set(v.n, v); const s = v.off ? 0 : lerp(.86, 1.1, v.v) * v.size, z = v.off ? 0 : v.size; M4.compose(V(v.p[0], v.y, v.p[1]), Q.setFromAxisAngle(UP, o.rot), V(z, z, z)); o.trunk.setMatrixAt(i, M4); o.arms.setMatrixAt(i, M4); M4.compose(V(v.p[0], v.y, v.p[1]), Q.setFromAxisAngle(UP, o.rot + (v.w < .5 ? 0 : Math.PI)), V(z, z * lerp(.95, 1.05, v.w), s)); for (const m of [o.leaf, o.cane, o.fruit]) m.setMatrixAt(i, M4); });
+      for (const m of [o.trunk, o.arms, o.leaf, o.cane, o.fruit]) m.instanceMatrix.needsUpdate = true; } near.sync(); st.shadows(); st.ask();
+  }
+  function pickVine(id, n, { fly = true, ms = 1100 } = {}) {
+    const o = B.find(q => q.b.id === id), v = n != null && o?.byN?.get(n); one1 = v ? { o, v } : null; halo.visible = !!v; pin.hidden = !v; for (const q of B) q.edge.visible = !v && q.b.id === chosen; if (!v) { st.ask(); return false; }
+    halo.position.set(v.p[0], v.y + .3, v.p[1]); halo.quaternion.setFromUnitVectors(UP, T.normal(v.p[0], v.p[1])); pin.textContent = n; if (o.b.id !== chosen) select(o.b.id); o.edge.visible = false; layerRow = fly;
+    if (fly) { const { d, n: nn } = o.R, side = -1, along = v.t - o.R.rows[v.row].a < 9 ? 1 : -1, x = v.p[0] + nn[0] * 4.3 * side + d[0] * 6.4 * along, z = v.p[1] + nn[1] * 4.3 * side + d[1] * 6.4 * along; st.moveTo(V(x, ht(x, z) + 4.9, z), V(v.p[0], v.y + 2.1, v.p[1]), ms); } st.ask(); return true;
+  }
+  const feetPx = at => el.clientHeight / (2 * Math.tan(camera.fov * Math.PI / 360) * Math.max(1, camera.position.distanceTo(at)));   // how many pixels a foot takes up there
+  const P3 = V(), flag = i => flags[i] ||= (() => { const d = document.createElement('div'); d.className = 'v3-num'; st.overlay.append(d); return d; })();
+  st.after.push(() => {
+    let used = 0; const put = (p, text, cls) => { const f = flag(used++); if (f._t !== text) f.textContent = f._t = text; if (f._c !== cls) { f._c = cls; f.className = 'v3-num ' + cls; } f.style.display = ''; f.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translate(-50%,-50%)`; f._at = p; };
+    for (const o of B) { if (!numbersOn || !o.byN?.size) continue; const near1 = [];
+      for (const v of o.byN.values()) { P3.set(v.p[0], v.y + .25, v.p[1]); const f = feetPx(P3); if (f * 4 < 34 || one1?.v === v) continue; const p = st.project(P3); if (p.on) near1.push([camera.position.distanceTo(P3), p, v]); }
+      near1.sort((a, b) => a[0] - b[0]); const spots2 = []; for (const [, p, v] of near1.slice(0, 60)) { if (spots2.length > 34) break; if (spots2.some(q => Math.abs(q.x - p.x) < 34 && Math.abs(q.y - p.y) < 19)) continue; spots2.push(p); put(p, String(v.n), v.off ? 'off' : ''); }
+      if (near1.length < 3) { const taken = [], R = o.R.rows, last = R.length - 1; [0, last, ...R.keys()].forEach((i, k) => { const q = R[i]; if (k > 1 && (!i || i === last)) return; const e = [q.a - 5, q.b + 5].map(t => { const [x, z] = o.R.at(q, t); return V(x, ht(x, z) + 1, z); }).sort((a, b) => camera.position.distanceTo(a) - camera.position.distanceTo(b))[0], f = feetPx(e); if (f * o.R.spacing < 9) return; const p = st.project(e); if (!p.on || taken.some(k => Math.hypot(k.x - p.x, k.y - p.y) < 19)) return; taken.push(p); put(p, f * o.R.spacing > 60 ? 'Row ' + (i + 1) : String(i + 1), 'row'); }); } }
+    for (let i = used; i < flags.length; i++) if (flags[i].style.display !== 'none') flags[i].style.display = 'none';
+    if (one1) { const { v } = one1, p = st.project(P3.set(v.p[0], v.y + 6.9, v.p[1])), q = st.project(V(v.p[0], v.y + 3, v.p[1])); pin.style.display = q.on ? '' : 'none'; pin.style.transform = `translate(${q.x.toFixed(1)}px,${clamp(p.y, 34, el.clientHeight - 20).toFixed(1)}px) translate(-50%,-100%)`; }
+  });
+  // The vine under a tap: the line of sight has to pass close to its trunk, and vines must be far enough apart on screen to mean it
+  function vineAt() {
+    let best = null; const o0 = ray.ray.origin, dir = ray.ray.direction, w = V(); for (const o of B) for (const v of o.byN?.values() || []) {
+      const top = v.y + 5; w.set(v.p[0], v.y, v.p[1]); const px = feetPx(w); if (px * 4 < 11) continue; const fx = v.p[0] - o0.x, fz = v.p[1] - o0.z, dd = dir.x * dir.x + dir.z * dir.z; let miss = 1e9, t = 0;
+      for (const y of [v.y + .2, v.y + 1.6, v.y + 3, top]) { const k = fx * dir.x + (y - o0.y) * dir.y + fz * dir.z; if (k <= 0) continue; const m = Math.hypot(o0.x + dir.x * k - v.p[0], o0.y + dir.y * k - y, o0.z + dir.z * k - v.p[1]); if (m < miss) { miss = m; t = k; } } if (dd < 1e-9 && miss > 2) continue;
+      const lim = Math.max(1.15, 11 / px); if (miss < lim && (!best || miss + t * .012 < best.s)) best = { s: miss + t * .012, o, v }; }
+    return best;
+  }
   // ---------- labels follow the view
   st.after.push(() => { const L = B.map(o => ({ o, p: st.project(o.top) })), taken = []; for (const { o, p } of L) { const far = camera.position.distanceTo(o.top), show = p.on && far > 70 && !layerRow; o.lab.style.display = show ? '' : 'none'; if (!show) continue; const w = o.lab._w ||= o.lab.offsetWidth || 90; let y = p.y - 20; for (const q of taken) if (Math.abs(q.x - p.x) < (q.w + w) / 2 + 4 && Math.abs(q.y - y) < 40) y = q.y + (y < q.y ? -42 : 42); taken.push({ x: p.x, y, w }); const x = clamp(p.x, w / 2 + 4, el.clientWidth - w / 2 - 4); o.lab.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; } });
   let layerRow = false;
@@ -339,11 +409,11 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
   // ---------- the season
   const SEASON = [[1, '#7f9550'], [70, '#7fa04a'], [110, '#8fa552'], [140, '#b9ad66'], [175, '#d2b878'], [260, '#cdb173'], [300, '#bfa66c'], [325, '#97995a'], [366, '#7f9550']];
   const DEFAULT = { dev: 0, canopy: 0, leafYear: 3, heightIn: 36, berry: 0, color: 0, clusters: 0, soil: { water: .7 }, cover: { kind: 'mix', heightIn: 4, frac: .8, greenness: 1, biomass: 500 }, floor: 'cover' };
-  let cur = null;
+  let cur = null; const sunCol = new THREE.Color();
   function update(u = {}) {
     cur = { ...(cur || {}), ...u }; const date = cur.date || new Date().toISOString().slice(0, 10), doy = dayOfYear(date), states = cur.states || {}, layer = cur.layer;
     ramp(SEASON, doy, land.material.color); const S = sunAt(date, O[0]); sunDir.copy(S.dir); aim(true);
-    sun.color.set(mix('#ffe2b8', '#fff6e6', smooth(20, 60, S.el))); dim();
+    sun.color.set(mix('#ffe2b8', '#fff6e6', smooth(20, 60, S.el))); sunCol.copy(sun.color); sky.userData.u.sunDir.value.copy(sunDir); sky.userData.u.cloud.value = lerp(.56, .3, smooth(15, 60, S.el)); dim(); photoDay();
     for (const [m, sp] of treeMats) ramp(sp.season, doy, m.color); if (hillTrees) ramp([[1, '#5d7340'], [110, '#6c8a45'], [170, '#5f7a40'], [290, '#667539'], [366, '#5d7340']], doy, hillTrees.color);
     let grazing = null, count = 0;
     for (const o of B) {
@@ -404,7 +474,8 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
   function name(at, f, kind) { tagAt = at; tag.hidden = !at; if (at) { const n = kind ? kind[0].toUpperCase() + kind.slice(1) : f.name; tag.innerHTML = '<b></b><span></span>'; tag.firstChild.textContent = kind === 'hedge' || SPECIES[kind]?.tall < 10 ? f.name || n : n; tag.lastChild.textContent = f.sure ? f.sure[0].toUpperCase() + f.sure.slice(1) : ''; } st.ask(); }
   st.after.push(() => { if (!tagAt) return; const p = st.project(tagAt); tag.style.display = p.on ? '' : 'none'; tag.style.transform = `translate(${clamp(p.x, 80, el.clientWidth - 80).toFixed(1)}px,${Math.max(24, p.y - 16).toFixed(1)}px) translate(-50%,-100%)`; });
   const treeHit = far => { let best = null; for (const s of spots) { const h = s.top || 5, w = s.wide * .8, c = V(s.x, s.y + h * .6, s.z), o = ray.ray.origin, d = ray.ray.direction, k = V(w, h * .45, w), q = o.clone().sub(c).divide(k), e = d.clone().divide(k), a = e.dot(e), b = q.dot(e), D = b * b - a * (q.dot(q) - 1); if (D < 0) continue; const t = (-b - Math.sqrt(D)) / a; if (t > 0 && t < far && (!best || t < best.t)) best = { t, s }; } return best?.s; };
-  st.tap(n => { ray.setFromCamera(n, camera); name(null); if (sheepOn && ray.intersectObjects(flock.map(s => s.m), true).length) return pick('sheep', flock.o.b.id); const hit = T.hit(ray.ray, 1.5), s = treeHit(hit ? hit.distanceTo(ray.ray.origin) + 1 : 1e9); if (s) return name(V(s.x, s.y + s.top, s.z), s.f, s.kind); if (!hit) return; const h = tapped.find(q => inside(hit.x, hit.z, q.P)); if (h) return name(V(hit.x, h.y, hit.z), h.f); const o = B.find(o => inside(hit.x, hit.z, o.P)); if (o) pick('block', o.b.id); });
+  st.tap(n => { ray.setFromCamera(n, camera); name(null); const sx = (n.x + 1) / 2 * el.clientWidth, sy = (1 - n.y) / 2 * el.clientHeight, on = flags.find(f => f.style.display !== 'none' && !f._c.includes('row') && Math.abs(f._at.x - sx) < 20 && Math.abs(f._at.y - sy) < 14);
+    if (on) { const o = B.find(o => o.byN?.has(+on._t)); if (o) return onPick?.('vine', o.b.id, +on._t); } if (sheepOn && ray.intersectObjects(flock.map(s => s.m), true).length) return pick('sheep', flock.o.b.id); const hit = T.hit(ray.ray, 1.5), s = treeHit(hit ? hit.distanceTo(ray.ray.origin) + 1 : 1e9), vn = !s && vineAt(); if (vn) return onPick?.('vine', vn.o.b.id, vn.v.n); if (s) return name(V(s.x, s.y + s.top, s.z), s.f, s.kind); if (!hit) return; const h = tapped.find(q => inside(hit.x, hit.z, q.P)); if (h) return name(V(hit.x, h.y, hit.z), h.f); const o = B.find(o => inside(hit.x, hit.z, o.P)); if (o) pick('block', o.b.id); });
   let name3 = 'all'; const fit = (cx, cz, r, pitch, yaw, ms) => { const t = V(cx, ht(cx, cz), cz), a = Math.min(1, camera.aspect * (name3 === 'one' ? .95 : .8)), d = r / Math.tan(camera.fov * Math.PI / 360) / a; st.moveTo(V(cx + Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, cz + Math.cos(yaw) * Math.cos(pitch) * d), t, ms); };
   let started = false;
   function view(name, ms = started ? 900 : 0) {
@@ -428,5 +499,5 @@ export function mountField(el, { blocks = [], features = [], terrain = null, cen
     st.moveTo(best.t.clone().addScaledVector(best.back, best.d), best.t, ms);
   }
   update({}); view('all', 0);
-  return { update, view, select, resize: st.resize, _T: T, info: () => ({ triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, near: near.info(), vines: B.map(o => [o.b.name, o.vines.length, o.tufts.length]) }), _st: st, dispose() { sheepOn = false; clearTimeout(settle); settle = -1; near.dispose(); [gritG, gritS, gritR, sprig, gravelBark].forEach(t => t.dispose()); [leafTex, caneTex, clusterTex, soilTex, sodTex, gravel, ...covers.values()].forEach(t => t.dispose()); sg.body.dispose(); sg.head.dispose(); st.dispose(); } };
+  return { update, view, select, setGround, setVines, pickVine, numbers: on => { numbersOn = on; st.ask(); }, chosenVine: () => one1?.v.n ?? null, resize: st.resize, _T: T, info: () => ({ triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, near: near.info(), vines: B.map(o => [o.b.name, o.vines.length, o.tufts.length]) }), _st: st, dispose() { sheepOn = false; clearTimeout(settle); settle = -1; near.dispose(); [gritG, gritS, gritR, sprig, gravelBark].forEach(t => t.dispose()); photo?.tex.dispose(); [leafTex, caneTex, clusterTex, soilTex, sodTex, gravel, ...covers.values()].forEach(t => t.dispose()); sg.body.dispose(); sg.head.dispose(); st.dispose(); } };
 }

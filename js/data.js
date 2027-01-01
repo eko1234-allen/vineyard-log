@@ -1,6 +1,6 @@
 // Data layer. Uses Supabase when js/config.js has keys; otherwise a local demo
 // store in this browser (for trying the app out before Supabase is set up).
-import { CONFIG } from './config.js?v=2026123102';
+import { CONFIG } from './config.js?v=2027010101';
 
 const BUCKET = 'vineyard-files';
 const uid = () => crypto.randomUUID();
@@ -134,6 +134,14 @@ function supabaseStore() {
       }
       return out;
     },
+    async putPicture(name, blob) {   // large pictures that come with a setup file; the path is kept in the profile
+      const path = `pictures/${uid()}-${safeName(name)}.jpg`; chk(await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type || 'image/jpeg', cacheControl: '31536000' })); return path;
+    },
+    async dropPicture(path) { await sb.storage.from(BUCKET).remove([path]); },
+    async tagged(tag) {   // every entry with a tag, however many there are
+      const out = [];
+      for (let i = 0; ; i += 1000) { const rows = chk(await sb.from('records').select('*').neq('kind', DOC).contains('tags', [tag]).order('record_date', { ascending: false }).order('created_at', { ascending: false }).order('id').range(i, i + 999)); out.push(...rows); if (rows.length < 1000) return out; }
+    },
     async hasColumn(col) { const r = await sb.from('records').select(col).limit(1); return !r.error; },
     async measurements() {   // the database hands back at most 1,000 rows at a time
       const out = [];
@@ -194,6 +202,9 @@ function demoStore() {
     async deleteRecord(rec) { db.records = db.records.filter(r => r.id !== rec.id); db.measurements = db.measurements.filter(m => m.record_id !== rec.id); save(); },
     async fileUrl(p) { return blobs.get(p) || ''; },
     async thumbs(recs) { return Object.fromEntries(recs.map(r => [r.id, blobs.get(r.file_path) || ''])); },
+    async putPicture(name, blob) { const p = 'demo/' + uid(); blobs.set(p, URL.createObjectURL(blob)); return p; },
+    async dropPicture(p) { blobs.delete(p); },
+    async tagged(tag) { return this.records({ tag }); },
     async hasColumn() { return true; },
     async measurements() { return [...db.measurements].sort((a, b) => a.measured_on.localeCompare(b.measured_on)); },
     async spots() { return db.records.filter(r => r.lat != null).map(({ id, lat, lon }) => ({ id, lat, lon })); },

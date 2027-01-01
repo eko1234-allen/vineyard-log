@@ -2,8 +2,8 @@
 // trunks, wires, cover crop plants, stones. Farther off, field3d.js draws lighter versions of the same things.
 // Every plant is built once at full size; a few numbers per block then set how much of it has grown (see `grow`).
 import * as THREE from 'three';
-import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2026123102';
-import { drawLeafFace } from './vine3d.js?v=2026123102';
+import { clamp, lerp, smooth, V, TAU, rng, canvas, texture, leafOutline, bothSides } from './kit3d.js?v=2027010101';
+import { drawLeafFace } from './vine3d.js?v=2027010101';
 
 // Same answer every time for the same plant position, so plants stay put as the camera moves
 export const hash = (a, b = 0, c = 0) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177); h = Math.imul(h ^ h >>> 13, 1103515245); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
@@ -295,7 +295,7 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], paved = [
           for (const n of o.near) {
             if (d < n.range.x - 5 || d > n.range.y + 5 || i % n.kinds !== n.k) continue;
             const a = o.rot + (v.w < .5 ? 0 : Math.PI), z = lerp(.86, 1.1, v.v), y = lerp(.96, 1.04, v.w); if (o.heated && n.leaf.on) o.leaf.getColorAt(i, col); else col.setRGB(1, 1, 1).multiplyScalar(.9 + .2 * v.v);
-            if (n.leaf.on) put(n.leaf, v.p[0], 0, v.p[1], a, 1, 1, z, col); if (n.shoot.on) put(n.shoot, v.p[0], 0, v.p[1], a, 1, 1, z); if (n.fruit.on) put(n.fruit, v.p[0], 0, v.p[1], a, 1, 1, z); put(n.wood, v.p[0], 0, v.p[1], a, 1, 1, 1); if (v.t <= o.R.rows[v.row].b) put(n.steel, v.p[0], 0, v.p[1], o.rot, 1, 1, 1, null, v.tilt);
+            const q = v.size || 1; if (!v.off) { if (n.leaf.on) put(n.leaf, v.p[0], 0, v.p[1], a, q, q, z * q, col); if (n.shoot.on) put(n.shoot, v.p[0], 0, v.p[1], a, q, q, z * q); if (n.fruit.on) put(n.fruit, v.p[0], 0, v.p[1], a, q, q, z * q); put(n.wood, v.p[0], 0, v.p[1], a, q, q, q); } if (v.t <= o.R.rows[v.row].b) put(n.steel, v.p[0], 0, v.p[1], o.rot, 1, 1, 1, null, v.tilt);
           }
         }
       }
@@ -308,9 +308,9 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], paved = [
         const { d, n } = o.R, et = e.x * d[0] + e.z * d[1], es = e.x * n[0] + e.z * n[1], fr = clamp((c.frac ?? .7) * 1.05) * (o.heated ? .4 : 1), low = f === 'rolled' || f === 'mowed' || f === 'grazed', h = Math.max(0, c.heightIn ?? 4) / 12, hh = f === 'rolled' ? Math.min(h, .25) : low ? Math.min(Math.max(h, .16), .45) : h, kinds = KIND[c.kind] || KIND.mix, green = clamp(c.greenness ?? 1), bloom = low ? 0 : clamp(c.bloom ?? (green > .45 ? smooth(1, 2.2, h) : 0)), w = o.planted ? Math.max(2, o.R.spacing - 2.2) : o.R.spacing, lines = Math.max(1, Math.round(w / gap)), wide = clamp(.42 + hh * .5, .4, 1.5) * (tier ? 1.5 : 1);
         for (let mi = 0; mi < o.mids.length; mi++) { const m = o.mids[mi]; if (Math.abs(m.s - es) > reach + w) continue;
           for (let q = 0; q < lines; q++) { const off = m.s + ((q + .5) / lines - .5) * w, dp = Math.abs(off - es); if (dp > reach) continue; const run = Math.sqrt(reach * reach - dp * dp), i0 = Math.ceil(Math.max(m.a, et - run) / step), i1 = Math.floor(Math.min(m.b, et + run) / step);
-            for (let i = i0; i <= i1; i++) { const h1 = hash(i, mi * 40 + q, bi * 2 + tier), patch = .5 + .5 * Math.sin(i * step * .21 + mi * 1.7) * Math.sin(i * step * .093 + q + mi * .6); if (h1 > fr * lerp(.72, 1.12, patch) * (m.cover ? o.thick(m, i * step) : 1)) continue;
-              const h2 = hash(i, mi * 40 + q, 77 + tier), h3 = hash(i, mi * 40 + q, 191), t = i * step + (h2 - .5) * step * .9, ss = off + (h3 - .5) * .22, x = t * d[0] + ss * n[0], z = t * d[1] + ss * n[1]; if (!seen(x, 0, z, 4)) continue;
-              const kind = kinds[Math.floor(h2 * 997) % kinds.length], p = plantPool(kind, Math.floor(h3 * 991) % (tier ? 1 : 3), tier), k = lerp(.65, 1.25, h3), dry = h1 < .1 ? .35 : 1; col.setStyle('#a3906a').lerp(leafC, green * dry).multiplyScalar(lerp(.8, 1.2, h2)); if (kind === 'legume') col.offsetHSL(.012, .02, 0); put(p.leaf, x, .05, z, h2 * 40, wide * k, hh * k * (kind === 'grass' ? 1.15 : 1), wide * k, col); if (p.bloom && bloom > h1 * .9 + .1) put(p.bloom, x, .05, z, h2 * 40, wide * k, hh * k, wide * k);
+            for (let i = i0; i <= i1; i++) { const h1 = hash(i, mi * 40 + q, bi * 2 + tier), patch = .5 + .5 * Math.sin(i * step * .21 + mi * 1.7) * Math.sin(i * step * .093 + q + mi * .6); if (!(o.photo && api.photo?.on) && h1 > fr * lerp(.72, 1.12, patch) * (m.cover ? o.thick(m, i * step) : 1)) continue;
+              const h2 = hash(i, mi * 40 + q, 77 + tier), h3 = hash(i, mi * 40 + q, 191), t = i * step + (h2 - .5) * step * .9, ss = off + (h3 - .5) * .22, x = t * d[0] + ss * n[0], z = t * d[1] + ss * n[1]; if (!seen(x, 0, z, 4)) continue; const ph = o.photo && api.photo?.on ? api.photo.read(x, z) : null; if (o.photo && api.photo?.on && (!ph || ph.green < .12 + .4 * h1)) continue;
+              const kind = kinds[Math.floor(h2 * 997) % kinds.length], p = plantPool(kind, Math.floor(h3 * 991) % (tier ? 1 : 3), tier), k = lerp(.65, 1.25, h3), dry = h1 < .1 ? .35 : 1; col.setStyle('#a3906a').lerp(leafC, green * dry).multiplyScalar(lerp(.8, 1.2, h2)); if (ph) col.lerp(leafP.setRGB(ph.r, ph.g, ph.b, THREE.SRGBColorSpace).multiplyScalar(1.7), .6); if (kind === 'legume') col.offsetHSL(.012, .02, 0); put(p.leaf, x, .05, z, h2 * 40, wide * k, hh * k * (kind === 'grass' ? 1.15 : 1), wide * k, col); if (p.bloom && bloom > h1 * .9 + .1) put(p.bloom, x, .05, z, h2 * 40, wide * k, hh * k, wide * k);
             }
           }
         }
@@ -331,7 +331,7 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], paved = [
     for (const m of all()) { m.visible = m.count > 0; if (!m.count) continue; m.instanceMatrix.clearUpdateRanges?.(); m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     lastEye.copy(e); lastDir.copy(dir); force = false; shown = all().some(m => m.visible);
   }
-  const leafC = new THREE.Color('#84a544');
+  const leafC = new THREE.Color('#84a544'), leafP = new THREE.Color();
   // Before each frame: move the hand-over distance with the camera, refresh the set when it has moved enough. Says whether it refilled.
   function tick(now, slow) {
     eye.value.copy(camera.position); const q = base * (slow ? .72 : 1); if (q !== level) { ranges(q); force = true; }
@@ -342,5 +342,6 @@ export function mountNear({ st, B, trees = [], roads = [], solid = [], paved = [
   // Prepare the vines while nothing else is happening, one shape at a time, so the first zoom does not stall
   let timer = 0; const sp0 = [...new Set(B.filter(o => o.planted).map(o => Number(o.b.vine_spacing_ft) || 5))].flatMap(sp => [[0, true, sp], [1, true, sp], [2, true, sp], [0, false, sp], [1, false, sp]]);
   const prep = () => { const j = sp0.shift(); if (j) shapes(...j); else { if (!ready && B.some(o => o.planted)) vineSets(); st.renderer.compileAsync?.(scene, camera).catch(() => {}); return; } timer = setTimeout(prep, 60); }; timer = setTimeout(prep, 700);
-  return { eye, R, sync, tick, info: () => ({ vines: B.map(o => (o.near || []).map(n => n.wood.count)), plants: Object.fromEntries(Object.entries(plants).map(([k, p]) => [k, p.leaf.count])), rocks: rocks.map(r => r.count) }), dispose() { clearTimeout(timer); made.forEach(t => t.dispose()); for (const p of Object.values(plants)) p.leaf.customDepthMaterial?.dispose(); } };
+  const api = { eye, R, sync, tick, photo: null, info: () => ({ vines: B.map(o => (o.near || []).map(n => n.wood.count)), plants: Object.fromEntries(Object.entries(plants).map(([k, p]) => [k, p.leaf.count])), rocks: rocks.map(r => r.count) }), dispose() { clearTimeout(timer); made.forEach(t => t.dispose()); for (const p of Object.values(plants)) p.leaf.customDepthMaterial?.dispose(); } };
+  return api;
 }

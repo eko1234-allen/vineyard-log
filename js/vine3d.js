@@ -5,8 +5,8 @@
 //
 // Units are feet; the row runs along x and the soil is cut away at z = 0, right through the vine.
 import * as THREE from 'three';
-import { gritTexture, gritty, postGeometry, rockGeometry } from './near.js?v=2026123102';
-import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2026123102';
+import { gritTexture, gritty, postGeometry, rockGeometry } from './near.js?v=2027010101';
+import { clamp, lerp, smooth, V, TAU, rng, ramp, mix, css, dayOfYear, canvas, texture, groundTexture, leafOutline, stage, paint, merge, bothSides, sunAt } from './kit3d.js?v=2027010101';
 
 const GREEN = ['budbreak', 'shoot_growth', 'bloom', 'berry_growth', 'veraison', 'harvest'], ALL = ['dormant', ...GREEN, 'postharvest'];
 // action: cut = take off with shears or by hand, pick = harvest, leave = do not touch, watch = check it
@@ -116,12 +116,12 @@ export function mountVine(el, { variety = '', color, pins = true, onPick } = {})
 
   function show(s = {}, opt = {}) {
     cur = [s, opt]; clear(); anchors = {}; cuts = {};
-    const marks = opt.marks || [], has = k => marks.includes(k), plan = opt.plan || {}, r = rng(8), date = s.date || '2027-06-15', dev = s.dev ?? 0, L = s.leafYear || 3, tall = clamp((s.heightIn ?? 36) / 36, .15, 1.02), H = 3 * Math.min(1, tall), can = clamp(s.canopy ?? 0), water = clamp(s.soil?.water ?? .6), c = { kind: 'mix', heightIn: 4, frac: .7, greenness: 1, ...(s.cover || {}), ...(opt.cover || {}) };
+    const marks = opt.marks || [], has = k => marks.includes(k), plan = opt.plan || {}, one = opt.one, r = rng(one ? 8 + one.n * 31 : 8), date = s.date || '2027-06-15', dev = s.dev ?? 0, L = s.leafYear || 3, tall = clamp((s.heightIn ?? 36) / 36, .15, 1.02), H = 3 * Math.min(1, tall), can = clamp(s.canopy ?? 0), water = clamp(s.soil?.water ?? .6), c = { kind: 'mix', heightIn: 4, frac: .7, greenness: 1, ...(s.cover || {}), ...(opt.cover || {}) };
     const sd = sunAt(date).dir; sun.position.set(-Math.abs(sd.x) * 14 - 2, Math.max(6, sd.y * 15), 9);
     // Trunk, graft and grow tube
-    const tr = Math.max(.022, (s.trunkIn ?? .3 + L * .3) / 24 * 1.25), old = clamp((L - 2) / 8), wig = .03 + old * .1, tp = Array.from({ length: 7 }, (_, i) => { const t = i / 6; return V(Math.sin(t * 7 + 1) * wig * Math.sin(t * Math.PI), lerp(-.35, H, t), -.03 + Math.cos(t * 6) * wig * .5 * Math.sin(t * Math.PI)); });
+    const tr = Math.max(.022, (s.trunkIn ?? .3 + L * .3) / 24 * 1.25), old = clamp((L - 2) / 8), wig = (.03 + old * .1) * (one ? r(.6, 2.2) : 1), turn = one ? r(9) : 1, tp = Array.from({ length: 7 }, (_, i) => { const t = i / 6; return V(Math.sin(t * 7 + turn) * wig * Math.sin(t * Math.PI), lerp(-.35, H, t), -.03 + Math.cos(t * 6) * wig * .5 * Math.sin(t * Math.PI)); });
     tubeAlong(tp, tr * 1.25, tr * .85, wood, 'trunk', 9, 36); const gr = new THREE.Mesh(ballG, graftW); gr.scale.set(tr * 1.6, tr * 1.7 + .03, tr * 1.6); gr.position.set(tp[2].x * .4, .3, -.03); built.add(tag(gr, 'graft')); anchors.trunk = V(tr, H * .62, .1); anchors.graft = V(tr + .02, .3, .12); anchors.drip = V(-2.1, 1.4, .1);
-    const tubeOn = plan.growTubes !== false && L <= 2 && (s.tubes == null || s.tubes > 0); if (tubeOn) { const t = tag(new THREE.Mesh(new THREE.CylinderGeometry(.19, .19, 1.65, 4, 1, true).rotateY(Math.PI / 4 + .2).translate(0, .84, -.02), tubeM), 'tube'); t.rotation.z = .03; built.add(t); anchors.tube = V(.05, 1.25, .2); delete anchors.trunk; if (H > 1.9) anchors.trunk = V(tr, (H + 1.65) / 2, .1); delete anchors.graft; }
+    const tubeOn = one ? one.tube && L <= 3 : plan.growTubes !== false && L <= 2 && (s.tubes == null || s.tubes > 0); if (tubeOn) { const t = tag(new THREE.Mesh(new THREE.CylinderGeometry(.19, .19, 1.65, 4, 1, true).rotateY(Math.PI / 4 + .2).translate(0, .84, -.02), tubeM), 'tube'); t.rotation.z = .03; built.add(t); anchors.tube = V(.05, 1.25, .2); delete anchors.trunk; if (H > 1.9) anchors.trunk = V(tr, (H + 1.65) / 2, .1); delete anchors.graft; }
     // Arms along the wire, then spurs, then shoots
     const arm = H > 2.8 ? clamp((L - 1.4) / 1.5) : 0, reach = 2.25 * arm, ar = tr * .72, nodes = [];
     if (arm > .08) {

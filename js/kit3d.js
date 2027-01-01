@@ -121,10 +121,10 @@ export function coverTexture(kind = 'mix', bloom = 0, seed = 5) {
 }
 
 // ---------- stage: renderer, camera and orbit controls that draw only when something changes
-export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, tone = 1, zoomPlane = 'facing' } = {}) {
+export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, tone = 1, zoomPlane = 'facing', fine = 0 } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
-  renderer.toneMapping = THREE.LinearToneMapping; renderer.toneMappingExposure = tone;
+  renderer.toneMapping = fine ? THREE.ACESFilmicToneMapping : THREE.LinearToneMapping; renderer.toneMappingExposure = tone;
   renderer.shadowMap.enabled = shadows > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
   const cv = renderer.domElement; cv.style.cssText = 'display:block;touch-action:none;cursor:grab;outline:none';
   if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
@@ -142,8 +142,32 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     if (renderer.getPixelRatio() !== moving) renderer.setPixelRatio(moving);
     clearTimeout(rest); if (moving !== sharp) rest = setTimeout(() => { if (dead) return; renderer.setPixelRatio(sharp); lastDraw = 0; ask(); }, 220);
   };
+  // ---------- the still picture. While the view moves it is drawn once a frame; when it rests, many slightly different
+  // drawings are averaged: the camera shifted by part of a pixel, the sun moved within its disc, light sent from every part
+  // of the sky. That gives soft shadows, shade under plants and clean thin wires. `st.refine` = { sample(i, n), end() }.
+  let still = null, stillT = 0, stillRaf = 0; const buf = fine ? { live: null, one: null, sum: null } : null, quad = fine ? new THREE.Mesh(new THREE.PlaneGeometry(2, 2)) : null, quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), size = new THREE.Vector2();
+  const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
+  const addM = fine && new THREE.ShaderMaterial({ uniforms: { t: { value: null }, a: { value: 1 } }, vertexShader: VS, fragmentShader: 'uniform sampler2D t; uniform float a; varying vec2 vUv; void main() { gl_FragColor = vec4(min(texture2D(t, vUv).rgb, vec3(8.)), a); }', transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor });
+  const showM = fine && new THREE.ShaderMaterial({ uniforms: { a: { value: null }, b: { value: null }, k: { value: 0 } }, vertexShader: VS, fragmentShader: 'uniform sampler2D a, b; uniform float k; varying vec2 vUv; void main() { gl_FragColor = vec4(mix(texture2D(a, vUv).rgb, texture2D(b, vUv).rgb, k), 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n }', depthTest: false, depthWrite: false });
+  if (quad) quad.frustumCulled = false;
+  const fit = () => { renderer.getDrawingBufferSize(size); for (const k in buf) { const t = buf[k]; if (t && t.width === size.x && t.height === size.y) continue; t?.dispose(); buf[k] = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: k === 'live' ? 4 : 0, depthBuffer: k !== 'sum' }); } };
+  const pass = (m, to) => { quad.material = m; renderer.setRenderTarget(to); renderer.autoClear = false; renderer.render(quad, quadCam); renderer.autoClear = true; renderer.setRenderTarget(null); };
+  const present = k => { showM.uniforms.a.value = buf.live.texture; showM.uniforms.b.value = buf.sum.texture; showM.uniforms.k.value = k; pass(showM, null); };
+  const paintLive = () => { if (!fine) return renderer.render(scene, camera); fit(); renderer.setRenderTarget(buf.live); renderer.render(scene, camera); renderer.setRenderTarget(null); present(0); };
+  const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+  const endStill = () => { clearTimeout(stillT); cancelAnimationFrame(stillRaf); if (!still) return; still = null; st.refine?.end(); };
+  const stepStill = () => {
+    if (dead || !still || !st.visible || document.hidden) return endStill(); const i = still.i, n = still.n, t0 = performance.now();
+    st.refine.sample(i, n); camera.setViewOffset(size.x, size.y, halton(i + 1, 2) - .5, halton(i + 1, 3) - .5, size.x, size.y);
+    renderer.setRenderTarget(buf.one); renderer.render(scene, camera); camera.clearViewOffset(); addM.uniforms.t.value = buf.one.texture; addM.uniforms.a.value = 1 / (i + 1); pass(addM, buf.sum); still.i++;
+    if (i % 2 && i > 6) present(smooth(6, Math.max(14, n * .55), i));   // cross over slowly, so nothing jumps
+    still.ms += performance.now() - t0; if (still.i >= n) { present(1); st.stillDone = true; return endStill(); }
+    if (still.i === 4 && performance.now() - still.t0 > 1800) return endStill();   // too slow a computer: keep the quick picture
+    stillRaf = requestAnimationFrame(stepStill);
+  };
+  const startStill = () => { if (dead || !st.refine || still || busy || !st.visible || tween || zoom) return; fit(); still = { i: 0, n: fine, ms: 0, t0: performance.now() }; stepStill(); };
   const draw = now => {
-    raf = 0; if (dead) return; pace(now);
+    raf = 0; if (dead) return; endStill(); st.stillDone = false; pace(now);
     let again = false;
     if (zoom) {   // glide toward the wanted distance, holding the spot under the pointer still
       const d = camera.position.distanceTo(controls.target), step = 1 - Math.exp(-Math.min(150, now - (zoom.at || now - 16)) / 55), k = Math.abs(Math.log(zoom.want / d)) < .004 ? zoom.want / d : Math.pow(zoom.want / d, step);
@@ -157,11 +181,11 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
       if (k >= 1) { tween = null; controls.enabled = true; controls.update(); } else again = true;
     }
     for (const f of before) if (f(now)) again = true;
-    renderer.render(scene, camera);
+    paintLive();
     for (const f of after) f();
-    busy = again; if (again) ask();
+    busy = again; if (again) ask(); else if (fine && st.refine) stillT = setTimeout(startStill, renderer.getPixelRatio() === sharp ? 320 : 700);
   };
-  const ask = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
+  const ask = () => { endStill(); if (!raf && !dead) raf = requestAnimationFrame(draw); };
   controls.addEventListener('change', ask);
   // Our own wheel and trackpad zoom. The built-in one halves its speed on sharp (Retina) screens and ignores Safari's trackpad pinch.
   const ray = new THREE.Raycaster(), look = V();
@@ -217,7 +241,7 @@ export function stage(el, { fov = 42, near = .5, far = 4000, shadows = 2048, ton
     get slow() { return moving < sharp; },
     shadows() { renderer.shadowMap.needsUpdate = true; },
     dispose() {
-      dead = true; cancelAnimationFrame(raf); clearTimeout(rest); ro.disconnect(); seen.disconnect(); mo.disconnect(); mq.removeEventListener('change', onTheme); controls.dispose();
+      endStill(); dead = true; if (buf) { for (const k in buf) buf[k]?.dispose(); quad.geometry.dispose(); addM.dispose(); showM.dispose(); } cancelAnimationFrame(raf); clearTimeout(rest); ro.disconnect(); seen.disconnect(); mo.disconnect(); mq.removeEventListener('change', onTheme); controls.dispose();
       free(scene); renderer.dispose(); renderer.forceContextLoss?.(); cv.remove(); overlay.remove();
     },
   };
@@ -263,4 +287,25 @@ export function merge(list) {
     out.setAttribute(name, new THREE.BufferAttribute(a, 3));
   }
   list.forEach(g => g.dispose()); return out;
+}
+
+// ---------- a sky with soft clouds. Colours follow the season's sun and the light or dark theme.
+export function skyDome(radius) {
+  const u = { top: { value: new THREE.Color('#4f86c6') }, low: { value: new THREE.Color('#dfe8e2') }, sunDir: { value: V(0, 1, 0) }, sunCol: { value: new THREE.Color('#fff1d6') }, cloud: { value: .5 }, gain: { value: 1 } };
+  const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), new THREE.ShaderMaterial({ uniforms: u, side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: `uniform vec3 top, low, sunDir, sunCol; uniform float cloud, gain; varying vec3 vDir;
+      float h2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float ns(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float s = 0., a = .5; for (int i = 0; i < 6; i++) { s += a * ns(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; } return s; }
+      void main() {
+        vec3 d = normalize(vDir); float y = max(d.y, 0.); vec3 c = mix(low, top, pow(smoothstep(0., .75, y), .6));
+        float s = max(dot(d, sunDir), 0.); c += sunCol * (.22 * pow(s, 8.) + .5 * pow(s, 90.));
+        if (d.y > .015) { vec2 p = d.xz / (d.y + .16) * 1.15; float q = fbm(p + fbm(p * .7) * .8), k = smoothstep(1. - cloud - .12, 1. - cloud + .3, q) * smoothstep(.015, .2, d.y);
+          float lit = clamp(.62 + (fbm(p + sunDir.xz * .22) - q) * -1.7 + .2 * s, .45, 1.15); c = mix(c, mix(low, vec3(1.), .55) * lit, k * .86); }
+        gl_FragColor = vec4(c * gain, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` }));
+  m.renderOrder = -10; m.frustumCulled = false; m.userData.u = u; return m;
 }
